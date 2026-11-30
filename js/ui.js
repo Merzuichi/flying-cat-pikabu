@@ -698,7 +698,7 @@
       this.trialSkin = null; this.giftSkin = null;   // подарочный скин пропадает после проигрыша
       if (this.game.endless) { this.showEndless(false); return; }
       Save.noteTry(s.ci, s.li, false);
-      this.showResult('lose', t('lose'), canRevive ? t('reviveHint') : t('reviveUsed'), [
+      this.showResult('lose', window.Praise && Praise.cheerTitle ? Praise.cheerTitle() : t('lose'), canRevive ? t('reviveHint') : (window.Praise && Praise.cheer ? Praise.cheer() : ''), [
         canRevive && { html: adBtn(t('revive')), raw: true, cls: 'revive reward-action', fn: () => this.revive() },
         this.game.checkpoint && { html: t('fromCheckpoint'), cls: 'green', fn: () => this.retryFromCheckpoint() },
         { html: t('retry'), cls: 'yellow', fn: () => Ads.interstitial(() => this.startLevel(s.ci, s.li)) },
@@ -738,7 +738,7 @@
       if (!s.counted) { s.counted = true; Ads.levelWon(); }
       const canRevive = Platform.adsEnabled && !win;
       const record = dist > prevBest && dist > 0;
-      this.showResult(win ? 'win' : 'lose', win ? t('win') : t('lose'),
+      this.showResult(win ? 'win' : 'lose', win ? t('win') : (window.Praise && Praise.cheerTitle ? Praise.cheerTitle() : t('lose')),
         `<div class="res-line">${dist} ${t('meters')}${record ? ' ★' : ''} · ${t('best')}: ${Save.best} ${t('meters')}</div>` +
         `<div class="res-line"><img src="${COIN}" alt=""> ${g.runCoins}</div>`, [
         canRevive && { html: adBtn(t('revive')), raw: true, cls: 'revive reward-action', fn: () => this.revive() },
@@ -751,7 +751,7 @@
       $('resultTitle').textContent = title;
       $('resultTitle').className = 'result-title ts-text';
       $('result').className = 'result ' + kind;
-      $('resultPlate').src = 'assets/art/ui/' + (kind === 'win' ? 'plate_win' : 'plate_lose') + '.webp';
+      $('resultPlate').src = 'assets/art/ui/plate_win.webp';   // тёплая плашка и при проигрыше: там слова поддержки, а не «поражение»
       $('resultText').innerHTML = text;
       $('skinGift').classList.add('hidden');
       const box = $('resultButtons');

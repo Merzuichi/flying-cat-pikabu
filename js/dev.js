@@ -2,6 +2,12 @@
 (function () {
   window.Dev = {
     init() {
+      // локально SDK нет — имитируем рекламу, чтобы проверять «Воскреснуть» и «x2» (только режим разработчика)
+      if (!Platform.sdk) {
+        Object.defineProperty(Platform, 'adsEnabled', { get: () => true, configurable: true });
+        Platform.showRewarded = (onReward, onDone) => { try { onReward && onReward(); } finally { onDone && onDone(true); } };
+        Platform.showInterstitial = cb => cb && cb(false);
+      }
       const css = document.createElement('style');
       css.textContent = `
         #devBtn{position:fixed;left:6px;bottom:4px;z-index:99;font:700 12px sans-serif;color:#fff;background:rgba(200,40,80,.9);padding:4px 10px;border-radius:10px;border:0;cursor:pointer}

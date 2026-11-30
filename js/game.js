@@ -10,6 +10,7 @@
   const STEP_UP = 1.15;   // блок не выше клетки: кот запрыгивает на него с земли и бежит по верху                            // перелезает ступеньку не выше этого
   const BODY_L = 0.30, BODY_R = 0.65;              // сколько тела кота слева/справа от центра может опираться на блок
   const BLOCK_LIFT = 0.4;
+  const ZONE_TAIL = 0;                             // временно 0 (было 8): спад после ускорителя включится вместе с новыми levels_traps.js
   const CEIL_OFF = 5.13 - P._maxYPosition;         // от низа потолка до центра кота, когда он упёрся головой (≈0.83)
   const circleHit = (x, y, r, poly) => colliderHits({ kind: 'circle', c: [x, y], r }, poly);
   // кадры атласов Epic Toon FX (assets/fx): puff — 2×2, pop — 3×3 (картинки ужаты до 512 px)
@@ -249,9 +250,14 @@
     }
 
     /** Множитель скорости из зон-ускорителей. */
+    /** Множитель скорости из зон-ускорителей; после зоны спадает плавно на ZONE_TAIL клеток (так же в tools/make_levels.cjs, zone). */
     zoneMult(x) {
-      for (const z of this.zones) if (x >= z[0] && x <= z[1]) return z[2];
-      return 1;
+      let m = 1;
+      for (const z of this.zones) {
+        if (x >= z[0] && x <= z[1]) return z[2];
+        if (x > z[1] && x < z[1] + ZONE_TAIL) m = Math.max(m, z[2] + (1 - z[2]) * (x - z[1]) / ZONE_TAIL);
+      }
+      return m;
     }
 
     updateMove(dt) {
@@ -640,8 +646,9 @@
       Sound.loop('step', false);
       this.state = 'won';
       this.setEmotion('happy', 0);
-      const px = this.portal.d.x, py = this.portal.d.y;
-      this.co.start(this.delayed(P._winEffectDelay, () => {
+      // финиш: конфетти на линии сразу, кот убегает за правый край экрана, потом экран победы
+      const px = this.portal.d.x, py = this.mv.y;
+      this.co.start(this.delayed(0, () => {
         // победа — короткая восходящая «лесенка» из звука монеты (как открытие категории, но на три ноты)
         if (Sound.buffers.coin_pop) [1, 1.33, 1.78].forEach((rate, i) => setTimeout(() => Sound.play('coin_pop', 0.65, rate), i * 90)); else Sound.play('win', 0.6);
         const T = Engine.Assets;
@@ -651,8 +658,24 @@
         this.fx.burst(px, py, { count: 6, speed: [1, 3.5], life: [0.8, 1.3], size: [0.2, 0.32], colors: ['#fff'], img: FXI('star'), gravity: 2, drag: 1.8, spin: 5 });
         this.fx.burst(px, py, { count: 10, speed: [1, 4], life: [0.4, 0.8], size: [0.1, 0.2], colors: ['#fff'], img: FXI('glow'), drag: 2.5, spin: 3 });
       }), 'pi');
-      this.co.start(this.suckAnim(px, py), 'pi');
-      this.co.start(this.delayed(2, () => this.onWin && this.onWin()), 'pi');
+      this.co.start(this.runAwayAnim(), 'pi');
+    }
+
+    /** Кот с разгоном улетает вправо за экран (камера стоит), затем — экран победы. */
+    * runAwayAnim() {
+      const img = this.image;
+      let x = img.world[4], y = img.world[5], v = P._speed * 1.1, t = 0;
+      const edge = this.pmX + this.W / 2 / this.scale + 1.5;   // правый край кадра + запас
+      while (x < edge && t < 3) {
+        t += this.dt; v += 22 * this.dt;                       // разгон
+        x += v * this.dt; y += Math.sin(t * 7) * 0.02 + 0.6 * this.dt;   // чуть вверх, с покачиванием
+        img.worldPos = [x, y];
+        img.rot = img.base.rot + Math.sin(t * 9) * 6;
+        yield;
+      }
+      img.active = false; img.worldPos = null; img.rot = img.base.rot;
+      let w = 0; while (w < 0.35) { w += this.dt; yield; }
+      this.onWin && this.onWin();
     }
 
     * suckAnim(px, py) {
@@ -860,8 +883,67 @@
       else { ctx.scale(1, -1); ctx.drawImage(im, sx0, sy0, sw, sh, -0.5, 0.5 - h, 1, h); }
     }
 
-    /** Портал: лучи, пульсация, закрученный вихрь внутри и искры, которые затягивает внутрь. */
+    /**
+     * Финишная линия вместо портала: клетчатая лента поперёк коридора от пола до потолка,
+     * по краям столбики с развевающимися флажками. Стоит там, где раньше был портал (this.portal.d.x).
+     */
     drawPortal(ctx, view) {
+      const x = this.portal.d.x, t = this.time, S = view[0];
+      const fy = this.fl ? Hazards.profileAt(this.fl, x) : Hazards.GROUND, cy = this.ce ? Hazards.profileAt(this.ce, x) : Hazards.CEIL;
+      const X = view[0] * x + view[4], Y0 = view[3] * fy + view[5], Y1 = view[3] * cy + view[5];   // экранные: низ и верх
+      // картинки финиша (нарисованы Codex, art_src/jobs/finish): лента, столбики, гирлянда
+      const F = Game.finishImg || (Game.finishImg = ['ribbon', 'post', 'garland'].reduce((o, k) => { const im = new Image(); im.src = 'assets/art/hz/finish_' + k + '.webp'; o[k] = im; return o; }, {}));
+      const ok = im => im.complete && im.naturalWidth > 0;
+      if (ok(F.ribbon) && ok(F.post) && ok(F.garland)) {
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        // лента от пола до потолка, тайлы снизу вверх, слегка колышется
+        const rw = 0.78 * S, th = rw * F.ribbon.naturalHeight / F.ribbon.naturalWidth;
+        ctx.save(); ctx.beginPath(); ctx.rect(X - rw, Y1, rw * 2, Y0 - Y1); ctx.clip();
+        for (let y = Y0, i = 0; y > Y1 - th; y -= th, i++) ctx.drawImage(F.ribbon, X - rw / 2 + Math.sin(t * 3 + i) * rw * 0.04, y - th, rw, th + 1);
+        ctx.restore();
+        // столбики по бокам ленты, стоят на полу
+        const ph = 2.4 * S, pw = ph * F.post.naturalWidth / F.post.naturalHeight;
+        for (const side of [-1, 1]) ctx.drawImage(F.post, X + side * (rw / 2 + pw * 0.55) - pw / 2, Y0 - ph, pw, ph);
+        // гирлянда свисает с потолка поперёк финиша
+        const gw = 3.6 * S, gh = gw * F.garland.naturalHeight / F.garland.naturalWidth, sw = Math.sin(t * 2) * 0.03;
+        ctx.setTransform(Math.cos(sw), Math.sin(sw), -Math.sin(sw), Math.cos(sw), X, Y1 + gh * 0.15);
+        ctx.drawImage(F.garland, -gw / 2, -gh * 0.15, gw, gh);
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        return;
+      }
+      // запасной вариант, пока картинки грузятся: нарисованная кодом клетчатая лента
+      const cell = 0.34 * S, cols = 2, w = cell * cols, rows = Math.ceil((Y0 - Y1) / cell);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      // мягкое свечение ленты
+      const g = ctx.createLinearGradient(X - w * 2.5, 0, X + w * 2.5, 0);
+      g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(0.5, 'rgba(255,250,220,0.45)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = g; ctx.fillRect(X - w * 2.5, Y1, w * 5, Y0 - Y1);
+      // клетка: кремовая и сливовая, лента чуть колышется
+      ctx.save(); ctx.beginPath(); ctx.rect(X - w / 2 - 2, Y1, w + 4, Y0 - Y1); ctx.clip();
+      for (let r = 0; r < rows; r++) {
+        const wave = Math.sin(t * 4 + r * 0.6) * cell * 0.12;
+        for (let c = 0; c < cols; c++) {
+          ctx.fillStyle = (r + c) % 2 ? '#5a2d55' : '#fff7e7';
+          ctx.fillRect(X - w / 2 + c * cell + wave, Y0 - (r + 1) * cell, cell + 1, cell + 1);
+        }
+      }
+      ctx.restore();
+      ctx.strokeStyle = '#5a2d55'; ctx.lineWidth = Math.max(2, S * 0.05);
+      ctx.strokeRect(X - w / 2, Y1, w, Y0 - Y1);
+      // столбики с флажками у пола и потолка
+      for (const [base, dir] of [[Y0, -1], [Y1, 1]]) {
+        const top = base + dir * cell * 2.4;
+        ctx.fillStyle = '#ffd34d'; ctx.strokeStyle = '#5a2d55'; ctx.lineWidth = Math.max(2, S * 0.04);
+        ctx.beginPath(); ctx.rect(X - w / 2 - cell * 0.5, Math.min(base, top), cell * 0.32, Math.abs(top - base)); ctx.fill(); ctx.stroke();
+        const fx = X - w / 2 - cell * 0.34, fyy = top, fl = Math.sin(t * 6) * cell * 0.15;
+        ctx.fillStyle = '#ff6f91';
+        ctx.beginPath(); ctx.moveTo(fx, fyy); ctx.quadraticCurveTo(fx - cell * 0.6, fyy - dir * cell * 0.25 + fl, fx - cell * 1.1, fyy - dir * cell * 0.45 + fl);
+        ctx.lineTo(fx, fyy - dir * cell * 0.85); ctx.closePath(); ctx.fill(); ctx.stroke();
+      }
+    }
+
+    /** Старый портал (не используется — уровень заканчивается финишной линией). */
+    drawPortalLegacy(ctx, view) {
       const p = this.portal.d, t = this.time, S = view[0];
       const bob = Math.sin(t * 1.6) * 0.08, pulse = 1 + Math.sin(t * 3) * 0.03;
       const sx = view[0] * p.x + view[4], sy = view[3] * (p.y + bob) + view[5];

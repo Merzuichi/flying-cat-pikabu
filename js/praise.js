@@ -37,14 +37,30 @@
       70%{opacity:1}100%{transform:translate(var(--dx),var(--dy)) scale(var(--s)) rotate(var(--rot));opacity:0}}`;
   document.head.appendChild(css);
 
+  // очередь: надписи показываются по одной, следующая — когда предыдущая почти улетела (не накладываются)
+  const queue = []; let busyUntil = 0;
   function show(text, colors) {
+    if (queue.length >= 2) queue.shift();           // слишком много подряд — старые выбрасываем
+    queue.push([text, colors]);
+    pump();
+  }
+  function pump() {
+    if (!queue.length) return;
+    const now = performance.now();
+    if (now < busyUntil) { setTimeout(pump, busyUntil - now + 10); return; }
+    const [text, colors] = queue.shift();
+    busyUntil = now + 1330;   // анимация надписи 1.35 с — следующая только после неё
+    showNow(text, colors);
+    if (queue.length) setTimeout(pump, 1340);
+  }
+  function showNow(text, colors) {
     const app = document.getElementById('app'); if (!app) return;
     const [c1, c2] = colors || COLORS[Math.floor(Math.random() * COLORS.length)];
     const el = document.createElement('div');
     el.className = 'praise';
     el.style.setProperty('--c1', c1); el.style.setProperty('--c2', c2);
     el.style.setProperty('--r', (Math.random() < 0.5 ? -1 : 1) * (6 + Math.random() * 8) + 'deg');
-    el.style.top = (24 + Math.random() * 10) + '%';
+    el.style.top = '28%';   // одно место: надписи идут по очереди, а не стопкой
     el.innerHTML = `<b>${text}</b>`;   // только надпись, без лучей и искр
     app.appendChild(el);
     setTimeout(() => el.remove(), 1400);
@@ -56,7 +72,7 @@
   const load = Game.prototype.load;
   Game.prototype.load = function (...args) {
     const r = load.apply(this, args);
-    this._praiseNext = 0; this._praiseStreak = 0; this._praiseNeed = STREAK_MIN + Math.floor(Math.random() * (STREAK_MAX - STREAK_MIN + 1));
+    this._praiseNext = 0; this._praiseStreak = 0; this._coinStreak = 0; this._airT = 0; this._airBoostT = 0; this._runT = 0; this._praiseNeed = STREAK_MIN + Math.floor(Math.random() * (STREAK_MAX - STREAK_MIN + 1));
     return r;
   };
   const update = Game.prototype.update;
@@ -97,6 +113,8 @@
     @keyframes pill-bump{0%{transform:scale(1)}40%{transform:scale(1.35)}100%{transform:scale(1)}}
     .win-confetti{position:absolute;inset:0;width:100%;height:100%;z-index:61;pointer-events:none}
     .result-card.win-pop{animation:win-pop .6s cubic-bezier(.2,1.5,.45,1)}
+    /* окно поражения в тёплых тонах: плашка как у победы (ui.js), поле текста жёлтое */
+    #result.lose .result-text{border-image-source:url('assets/art/ui_new/row_plate_yellow.png')}
     @keyframes win-pop{0%{scale:.55;opacity:0}60%{scale:1.06;opacity:1}100%{scale:1}}
     @keyframes win-title{0%{scale:.4;rotate:-8deg}55%{scale:1.15;rotate:3deg}100%{scale:1;rotate:0deg}}
     #result.win-fx .result-rays{display:none}`;
@@ -205,7 +223,117 @@
   }
   function WORDS_LANG(dict) { const l = window.I18N && I18N.lang; return dict[l] || (l === 'uk' || l === 'be' ? dict.ru : dict.en); }
 
+  // ------------------------------------------ «Сборщик монет!» и «Лучший полёт!» --
+  const COIN_STREAK = 15;                       // монет подряд (без гибели) для «Сборщик монет!»
+  const AIR_TIME = 3, AIR_BOOST = 1, AIR_BOOST_T = 2, AIR_COOLDOWN = 12;   // полёт без касаний → «Лучший полёт!»; AIR_BOOST 1 — рывок выключен, пока бот уровней его не учитывает (вернуть 1.3)
+  const RUN_TIME = 4, RUN_COOLDOWN = 12;        // бег по земле без остановки → «Лучший бегунок!»
+  const say = (ru, en, colors) => show(window.I18N && I18N.lang === 'ru' ? ru : en, colors);
+
+  const collectCoinP = Game.prototype.collectCoin;
+  Game.prototype.collectCoin = function (c) {
+    const r = collectCoinP.call(this, c);
+    if (this.state === 'play' && !this.endless && !(window.Tutorial && Tutorial.active)) {
+      this._coinStreak = (this._coinStreak || 0) + 1;
+      if (this._coinStreak >= COIN_STREAK) { this._coinStreak = 0; say('Сборщик монет!', 'Coin collector!', ['#ffe27a', '#b3651a']); Praise.last = performance.now() / 1000; }
+    }
+    return r;
+  };
+  // рывок скорости после долгого полёта: множитель поверх зон-ускорителей
+  const zoneMult = Game.prototype.zoneMult;
+  Game.prototype.zoneMult = function (x) { return zoneMult.call(this, x) * (this._airBoostT > 0 ? AIR_BOOST : 1); };
+  const updateP = Game.prototype.update;
+  Game.prototype.update = function (dt) {
+    const r = updateP.call(this, dt);
+    if (this._airBoostT > 0) this._airBoostT -= dt;
+    if (this.state !== 'play' || this.pi.gameOver || !this.mv) { this._airT = 0; return r; }
+    const mv = this.mv, touching = mv.y <= (this.floorY ?? -99) + 0.02 || mv.y >= (this.ceilY ?? 99) - 0.02;
+    this._airT = touching ? 0 : (this._airT || 0) + dt;
+    const onGround = mv.y <= (this.floorY ?? -99) + 0.02;
+    // короткие отрывы на ступеньках и склонах (до 0.4 с) бег не прерывают
+    this._runGap = onGround ? 0 : (this._runGap || 0) + dt;
+    this._runT = this._runGap > 0.4 ? 0 : (this._runT || 0) + dt;
+    this._runCd = Math.max(0, (this._runCd || 0) - dt);
+    if (this._runT >= RUN_TIME && !this._runCd && !(window.Tutorial && Tutorial.active)) {
+      this._runT = 0; this._runCd = RUN_COOLDOWN;
+      say('Лучший бегунок!', 'Best runner!', ['#c8ffb0', '#3b8a2a']); Praise.last = performance.now() / 1000;
+    }
+    this._airCd = Math.max(0, (this._airCd || 0) - dt);
+    if (this._airT >= AIR_TIME && !this._airCd && !(window.Tutorial && Tutorial.active)) {
+      this._airT = 0; this._airCd = AIR_COOLDOWN; this._airBoostT = AIR_BOOST_T;
+      say('Лучший полёт!', 'Best flight!', ['#ffffff', '#7a3fb8']); Praise.last = performance.now() / 1000;
+      if (this.fx && this.model && this.model.world) {   // пыльный хлопок позади кота — видно рывок
+        const w = this.model.world;
+        this.fx.burst(w[4] - 0.4, w[5], { count: 8, speed: [2, 4.5], angle: Math.PI, spread: 1.2, life: [0.3, 0.55], size: [0.18, 0.3], grow: 0.8, colors: ['#fff'], drag: 3, spin: 2 });
+      }
+    }
+    return r;
+  };
+
+  // ------------------------------------------------ эффект ускорения: полосы ветра --
+  // пока кот в зоне-ускорителе или в рывке — по экрану несутся белые штрихи; при въезде — облачко позади кота
+  const render = Game.prototype.render;
+  Game.prototype.render = function () {
+    render.call(this);
+    if (!this.mv || this.state === 'none') return;
+    const cx = this.pmX + GAME_DATA.params._startLocalX, m = this.zoneMult ? this.zoneMult(cx) : 1;
+    const target = Math.max(0, Math.min(1, (m - 1) / 0.8));
+    this._windK = (this._windK || 0) + (target - (this._windK || 0)) * 0.12;   // плавно нарастает и гаснет
+    if (target > 0.05 && !this._windOn && this.fx && this.model && this.model.world) {
+      const w = this.model.world;
+      this.fx.burst(w[4] - 0.5, w[5], { count: 10, speed: [2.5, 5], angle: Math.PI, spread: 1, life: [0.3, 0.6], size: [0.2, 0.34], grow: 0.9, colors: ['#fff'], drag: 3, spin: 2 });
+    }
+    this._windOn = target > 0.05;
+    const k = this._windK;
+    // частицы ветра: рождаются за правым краем и летят только влево (навстречу полёту), без перескоков
+    const W = this.W, H = this.H, ctx = this.ctx, dt = this.dt || 1 / 60;
+    const P = this._wind || (this._wind = []);
+    if (k > 0.02) {
+      this._windAcc = (this._windAcc || 0) + dt * 55 * k;   // сколько новых штрихов в секунду
+      while (this._windAcc >= 1) {
+        this._windAcc -= 1;
+        P.push({ x: W + Math.random() * W * 0.2, y: (0.06 + Math.random() * 0.88) * H,
+          len: (0.08 + Math.random() * 0.14) * W, v: (1.4 + Math.random() * 0.9) * W, a: 0.25 + Math.random() * 0.35, w: 2 + Math.random() * 2.5 });
+      }
+    }
+    if (!P.length) return;
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.lineCap = 'round';
+    for (let i = P.length - 1; i >= 0; i--) {
+      const p = P[i];
+      p.x -= p.v * dt;
+      if (p.x + p.len < 0) { P.splice(i, 1); continue; }
+      const g = ctx.createLinearGradient(p.x, 0, p.x + p.len, 0);   // голова штриха яркая, хвост гаснет
+      g.addColorStop(0, `rgba(255,255,255,${p.a * Math.max(0.3, k)})`); g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.strokeStyle = g; ctx.lineWidth = p.w * (W / 1000 + 0.5);
+      ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x + p.len, p.y); ctx.stroke();
+    }
+    ctx.restore();
+  };
+
+  // ------------------------------------------------ подбадривание после гибели --
+  const CHEER = {
+    ru: ['У тебя всё получится!', 'Ты самый лучший!', 'Ты молодец!', 'Мы верим в тебя!', 'Ты сможешь!', 'Ты настоящий герой!'],
+    en: ['You can do it!', "You're the best!", 'Great job!', 'We believe in you!', 'You got this!', "You're a real hero!"],
+  };
+  // заголовок окна поражения — тоже поддержка, без слова «поражение»
+  const CHEER_TITLE = {
+    ru: ['Не беда!', 'Ты сможешь!', 'Всё получится!', 'Ничего страшного!', 'Вперёд!', 'Ты лучший!'],
+    en: ['No worries!', 'You got this!', "You'll make it!", "It's okay!", 'Keep going!', "You're the best!"],
+  };
+  Praise.cheerTitle = () => { const L = WORDS_LANG(CHEER_TITLE); return L[Math.floor(Math.random() * L.length)]; };
+  let lastCheer = '';
+  Praise.cheer = function () {
+    const L = WORDS_LANG(CHEER).filter(w => w !== lastCheer);
+    return (lastCheer = L[Math.floor(Math.random() * L.length)]);
+  };
+  const hitCheer = Game.prototype.hitObstacle;
+  Game.prototype.hitObstacle = function (o) {
+    const alive = !this.pi.gameOver;
+    const r = hitCheer.call(this, o);
+    if (alive && this.pi.gameOver && !this.endless) { queue.length = 0; setTimeout(() => { document.querySelectorAll('.praise').forEach(e => e.remove()); busyUntil = 0; show(Praise.cheer(), ['#ffe27a', '#b3651a']); }, 350); }   // подбадривание заменяет текущую надпись
+    return r;
+  };
+
   // после проигрыша серия обнуляется (с «Продолжить» — тоже с нуля)
   const hit = Game.prototype.hitObstacle;
-  Game.prototype.hitObstacle = function (o) { this._praiseStreak = 0; return hit.call(this, o); };
+  Game.prototype.hitObstacle = function (o) { this._praiseStreak = 0; this._coinStreak = 0; this._airT = 0; this._airBoostT = 0; this._runT = 0; return hit.call(this, o); };
 })();

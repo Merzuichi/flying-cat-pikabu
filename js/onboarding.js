@@ -35,12 +35,12 @@
     en: {heading: 'TUTORIAL',
       control: 'HOLD to fly up, RELEASE to go down', controlBody: 'Keep your finger on the screen to climb and let go to drop.',
       coins: 'Collect the coins', coinsBody: 'Fly through the coins to pick them up.',
-      goal: 'Reach the portal', goalBody: 'The portal is the finish of every level.',
+      goal: 'Reach the finish line', goalBody: 'Cross the checkered line to win the level.',
       holdLabel: 'HOLD', skip: 'Skip tutorial'},
     ru: {heading: 'ОБУЧЕНИЕ',
       control: 'УДЕРЖИВАЙ — летишь вверх, ОТПУСТИ — вниз', controlBody: 'Держи палец на экране, чтобы подняться, и отпускай, чтобы снизиться.',
       coins: 'Собирай монетки', coinsBody: 'Пролетай через монетки, чтобы их собрать.',
-      goal: 'Долети до портала', goalBody: 'Портал — финиш каждого уровня.',
+      goal: 'Долети до финиша', goalBody: 'Пересеки клетчатую линию — и уровень пройден.',
       holdLabel: 'ДЕРЖИ', skip: 'Пропустить обучение'},
   };
   const CONTROL_S = 5, COINS_S = 3;
@@ -140,7 +140,7 @@
     pointAtTarget() {
       const g = this.game, x = g.pmX + GAME_DATA.params._startLocalX;
       const targets = this.stage === 'coins' ? g.coins.filter(c => !c.collected && c.d.x > x - 0.5).slice(0,3)
-        : ['portal','finish'].includes(this.stage) ? [g.portal] : [];
+        : [];   // финишную линию не подсвечиваем — её видно и так
       const [a,b,c,d,e,f] = g.view, rect = g.cv.getBoundingClientRect();
       markers.forEach((m,i) => {
         const target = targets[i];
