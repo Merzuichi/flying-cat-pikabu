@@ -6,14 +6,14 @@
   const COIN = 'assets/art/obj/coin.webp', AD = 'assets/art/ui/icon_ad.webp';
 
   // ------------------------------------------------------ политика рекламы --
-  // Полноэкранная — только в естественных паузах и не чаще раза в 180 с (лимит площадки — 120 с);
-  // тишина 180 с после старта и после rewarded, не во время геймплея; rewarded — с блокировкой от двойного нажатия.
+  // Полноэкранная — только в естественных паузах и не чаще раза в 120 с (лимит площадки — 120 с);
+  // тишина 90 с после старта и 120 с после rewarded, не во время геймплея; rewarded — с блокировкой от двойного нажатия.
   const Ads = {
     sessionStart: performance.now(),
     lastInterstitial: -Infinity,
     lastRewarded: -Infinity,
     busy: false,
-    FIRST_DELAY: 180, COOLDOWN: 180, AFTER_REWARDED: 180,
+    FIRST_DELAY: 90, COOLDOWN: 120, AFTER_REWARDED: 120,
 
     interstitial(cb) {
       const now = performance.now() / 1000;
@@ -29,9 +29,9 @@
       });
     },
 
-    // Реклама после прохождения уровня: раз в 2–3 победы (счётчик, а не таймер).
+    // Реклама после прохождения уровня: раз в 2 победы (счётчик, а не таймер).
     wins: 0,
-    nextAt: 2 + Math.floor(Math.random() * 2),
+    nextAt: 2,
     levelWon() { this.wins++; },
     afterLevel(cb) {
       const now = performance.now() / 1000;
@@ -44,7 +44,7 @@
         this.busy = false;
         if (shown) {
           this.wins = 0;
-          this.nextAt = 2 + Math.floor(Math.random() * 2);
+          this.nextAt = 2;
           this.lastInterstitial = performance.now() / 1000;
         }
         cb();
