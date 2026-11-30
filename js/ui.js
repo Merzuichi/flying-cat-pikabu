@@ -694,15 +694,15 @@
     showLose() {
       Tutorial.end();
       const s = this.session;
-      const canRevive = Platform.adsEnabled && !s.reviveUsed;
+      const canRevive = Platform.adsEnabled;   // «Продолжить» за рекламу — без ограничения по числу раз
       this.trialSkin = null; this.giftSkin = null;   // подарочный скин пропадает после проигрыша
       if (this.game.endless) { this.showEndless(false); return; }
       Save.noteTry(s.ci, s.li, false);
       this.showResult('lose', t('lose'), canRevive ? t('reviveHint') : t('reviveUsed'), [
         canRevive && { html: adBtn(t('revive')), raw: true, cls: 'revive reward-action', fn: () => this.revive() },
         this.game.checkpoint && { html: t('fromCheckpoint'), cls: 'green', fn: () => this.retryFromCheckpoint() },
-        { html: t('retry'), cls: canRevive || this.game.checkpoint ? 'violet' : 'yellow', fn: () => Ads.interstitial(() => this.startLevel(s.ci, s.li)) },
-        !this.game.checkpoint && { html: t('toMenu'), cls: 'violet', fn: () => this.goMenu(true) },
+        { html: t('retry'), cls: 'yellow', fn: () => Ads.interstitial(() => this.startLevel(s.ci, s.li)) },
+        !this.game.checkpoint && { html: t('toMenu'), cls: 'green', fn: () => this.goMenu(true) },
       ]);
     },
 
@@ -723,7 +723,7 @@
       this.showResult('win', t('win'), `<div class="res-line">${t('coinsForLevel')} <img src="${COIN}" alt=""> ${coins}/${total}</div>${starsHtml}`, [
         { html: hasNext ? t('next') : t('toMenu'), cls: 'yellow', fn: () => this.continueAfterWin() },
         (Platform.adsEnabled && !s.x2Used && coins > 0) && { html: adBtn(t('x2')), raw: true, cls: 'green reward-action bounce', fn: () => this.doubleCoins() },
-        hasNext && { html: t('toMenu'), cls: 'violet', fn: () => this.goMenu(true) },
+        hasNext && { html: t('toMenu'), cls: 'pink', fn: () => this.goMenu(true) },
       ]);
       this.showSkinGift(hasNext);
     },
@@ -736,14 +736,14 @@
       const gain = g.runCoins - (s.paid || 0);
       if (gain > 0) { Save.addCoins(gain); s.paid = g.runCoins; }
       if (!s.counted) { s.counted = true; Ads.levelWon(); }
-      const canRevive = Platform.adsEnabled && !win && !s.reviveUsed;
+      const canRevive = Platform.adsEnabled && !win;
       const record = dist > prevBest && dist > 0;
       this.showResult(win ? 'win' : 'lose', win ? t('win') : t('lose'),
         `<div class="res-line">${dist} ${t('meters')}${record ? ' ★' : ''} · ${t('best')}: ${Save.best} ${t('meters')}</div>` +
         `<div class="res-line"><img src="${COIN}" alt=""> ${g.runCoins}</div>`, [
         canRevive && { html: adBtn(t('revive')), raw: true, cls: 'revive reward-action', fn: () => this.revive() },
-        { html: t('retry'), cls: canRevive ? 'green' : 'yellow', fn: () => Ads.interstitial(() => this.startLevel('endless', 0)) },
-        { html: t('toMenu'), cls: 'violet', fn: () => this.goMenu(true) },
+        { html: t('retry'), cls: 'yellow', fn: () => Ads.interstitial(() => this.startLevel('endless', 0)) },
+        { html: t('toMenu'), cls: 'green', fn: () => this.goMenu(true) },
       ]);
     },
 
@@ -769,7 +769,6 @@
 
     revive() {
       const s = this.session;
-      if (s.reviveUsed) return;
       Ads.rewarded(() => {
         s.reviveUsed = true;
         $('result').classList.add('hidden');

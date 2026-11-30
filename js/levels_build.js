@@ -22,6 +22,7 @@
   const base = GAME_DATA.categories[0].levels[0];
   const tBlock = base.obstacles.find(o => o.sprite === 'Cub_Green_B'), tCoin = base.coins[0], tPortal = base.portal;
   const PORTAL_Y = 1.07;
+  const BOOST = 2;   // множитель скорости в зоне ускорителя (стрелки)
   const clone = o => JSON.parse(JSON.stringify(o));
   const box = (x, y, h) => [[x - h, y - h], [x + h, y - h], [x + h, y + h], [x - h, y + h]];
 
@@ -81,6 +82,9 @@
     // рельеф и ловушки (js/hazards.js): пол/потолок-ломаные, ловушки, звёзды, чекпоинты, ускорители
     // чекпоинтов в игре нет (решение по монетизации: после проигрыша — «Продолжить» за рекламу или заново), lv.cp игнорируется
     for (const k of ['fl', 'ce', 'hz', 'st', 'sp']) if (lv[k]) out[k] = lv[k];
+    // ускорители: в зоне со стрелками кот летит быстрее
+    // множитель берётся из уровня (генератор и бот считают с ним же); BOOST — только если в данных его нет
+    if (out.sp) out.sp = out.sp.map(z => [z[0], z[1], z[2] || BOOST, z[3]]);
     if (out.hz) out.hz = out.hz.filter(h => h.x <= lv.p + 3);
     return out;
   }
