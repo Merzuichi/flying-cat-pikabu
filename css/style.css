@@ -864,11 +864,11 @@ html, body, button, input { font-family: "TS", "TS2", "Noto Sans", "Noto Sans Ar
 .tutorial-gesture .hold-ring { position: absolute; left: 50%; top: 4px; width: 58px; height: 58px; margin-left: -29px; border-radius: 50%;
   border: 4px solid #ffffff66; display: none; }
 .tutorial-gesture-label { font-size: 13px; letter-spacing: 1px; line-height: 1; padding: 3px 7px; border-radius: 999px; background: #6b3d68; border: 2px solid #fff; color: #fff; }
-.tutorial[data-stage=tap] #tutorialIcon { animation: tap-quick 1s ease-in-out infinite; }
-.tutorial[data-stage=practice] #tutorialIcon, .tutorial[data-stage=coins] #tutorialIcon,
+.tutorial[data-stage=control] .hold-ring { display: block; animation: hold-ring 2.2s linear infinite; }
+.tutorial[data-stage=control] #tutorialIcon, .tutorial[data-stage=coins] #tutorialIcon,
 .tutorial[data-stage=portal] #tutorialIcon { animation: hold-long 2.2s ease-in-out infinite; }
-.tutorial[data-stage=practice] .hold-ring { display: block; animation: hold-ring 2.2s linear infinite; }
-.tutorial[data-stage=practice] .tutorial-gesture-label { background: #3f8f3a; }
+
+.tutorial[data-stage=control] .tutorial-gesture-label { background: #3f8f3a; }
 .tutorial.holding #tutorialIcon { animation: none; transform: translateY(10px) scale(.9); }
 .tutorial.holding .hold-ring { animation: hold-fill .35s linear forwards; }
 .tutorial.held .hold-ring { animation: none; border-color: #8ee36a; box-shadow: 0 0 14px #8ee36a; }
@@ -909,3 +909,11 @@ html, body, button, input { font-family: "TS", "TS2", "Noto Sans", "Noto Sans Ar
 .reload-card { width: min(440px, 86vw); padding: 22px; border-radius: 22px; background: #fff7df; border: 3px solid #93658a; color: #67395d; text-align: center; font-size: clamp(14px, 2.6vh, 19px); line-height: 1.35; }
 .reload-card p { margin: 0 0 16px; -webkit-text-stroke: 0; text-shadow: none; }
 .reload-card .btn { width: auto; min-width: 200px; margin: 0 auto; }
+
+/* Звёзды уровня в HUD */
+.stars-pill { display: flex; align-items: center; gap: 4px; padding: 0 10px 0 4px; height: var(--h, 40px); border-radius: 999px; background: #5a2d55cc; margin-left: 8px; }
+.stars-pill img { height: 70%; }
+.stars-pill.hidden { display: none; }
+
+/* обучение без иконки пальца: только текст задания и отсчёт */
+.tutorial .tutorial-gesture { display: none !important; }

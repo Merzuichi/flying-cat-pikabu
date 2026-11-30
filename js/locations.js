@@ -10,11 +10,11 @@
   const LOCS = {
     // spike — окраска общего спрайта шипов в яркий контрастный к фону цвет (h — оттенок, s — насыщенность, L — светлота)
     forest: { particle: { mode: 'drift', count: 10, size: [0.14, 0.22] }, mountains: true, spike: { h: 355, s: 0.95, L: 0.5 } },
-    desert: { particle: { mode: 'drift', count: 16, size: [0.08, 0.13] }, mountains: true, noMid: true,   // без отдельных объектов среднего плана (пальмы, пирамида, скалы)
+    desert: { particle: { mode: 'drift', count: 16, size: [0.08, 0.13] }, mountains: true,   // без отдельных объектов среднего плана (пальмы, пирамида, скалы)
        spike: { h: 270, s: 0.85, L: 0.48 } },
-    china: { noMid: true, particle: { mode: 'drift', count: 12, size: [0.12, 0.2] }, mountains: true, spike: { h: 225, s: 0.9, L: 0.5 } },
-    arctic: { noMid: true, particle: { mode: 'fall', count: 26, size: [0.08, 0.15] }, mountains: true, spike: { h: 14, s: 1, L: 0.52 } },
-    mars: { noMid: true, particle: { mode: 'twinkle', count: 26, size: [0.06, 0.12] }, mountains: true, spike: { h: 140, s: 0.9, L: 0.45 } },
+    china: { particle: { mode: 'drift', count: 12, size: [0.12, 0.2] }, mountains: true, spike: { h: 225, s: 0.9, L: 0.5 } },
+    arctic: { particle: { mode: 'fall', count: 26, size: [0.08, 0.15] }, mountains: true, spike: { h: 14, s: 1, L: 0.52 } },
+    mars: { particle: { mode: 'twinkle', count: 26, size: [0.06, 0.12] }, mountains: true, spike: { h: 140, s: 0.9, L: 0.45 } },
   };
   const CATEGORY_LOC = ['forest', 'desert', 'china', 'arctic', 'mars'];
   const LAYOUT = {
@@ -24,7 +24,7 @@
     farFront: { img: 'far1', par: 0.11, farW: 10, y: GROUND_TOP - 0.3 },
     // отдельные элементы; ppu — пикселей картинки на игровую единицу
     cloud: { imgs: ['cloud1', 'cloud2', 'cloud3'], par: 0.15, ppu: 210, gap: [6, 10], y: [2.1, 4.2], drift: 0.25 },
-    mid: { imgs: ['mid1', 'mid2', 'mid3', 'mid4'], par: 0.3, ppu: 150, gap: [2.8, 4.6], y: GROUND_TOP - 0.3 },
+    mid: { imgs: ['mid1', 'mid2', 'mid3', 'mid4'], par: 0.3, ppu: 185, gap: [4.5, 8], y: GROUND_TOP - 0.3 },
     ground: { tileW: 4 },
     edge: { w: 2.6, visibleTop: 16 / 96, lift: 0.14 },  // доля прозрачного поля сверху у кромки земли
     ceil: { w: 2.8, solid: 80 / 128 },                  // доля сплошной части у кромки потолка
@@ -159,7 +159,7 @@
       }
       // горы (только лес): панорамы чередуются с зеркальными копиями, поэтому стыки без шва
       if (this.cfg.mountains) this._drawPanorama(ctx, view, W, camX, LAYOUT.farBack);
-      this._drawScatter(ctx, view, W, camX, LAYOUT.cloud, 2);
+      // облака нарисованы прямо в небе (sky), отдельные спрайты облаков с обводкой больше не рисуем
       if (this.cfg.mountains) this._drawPanorama(ctx, view, W, camX, LAYOUT.farFront);
       if (!this.cfg.noMid) this._drawScatter(ctx, view, W, camX, LAYOUT.mid, 4);   // у всех локаций, кроме леса, фон без отдельных объектов
     }
@@ -203,7 +203,7 @@
     }
 
     /** Земля и потолок с кромками — поверх фона, под объектами уровня. */
-    drawTerrain(ctx, view, W, H, camX) {
+    drawTerrain(ctx, view, W, H, camX, opts = {}) {
       const S = view[0];
       const tex = this.i('ground'), edge = this.i('edge'), ceil = this.i('ceil');
       const y = v => view[3] * v + view[5];
@@ -229,8 +229,8 @@
       // земля: текстура под кромкой, сверху кромка (трава / песок / снег)
       const E = LAYOUT.edge, edgeH = edge ? E.w * edge.height / edge.width : 0.5;
       const edgeTop = GROUND_TOP + E.lift + edgeH * E.visibleTop;
-      fill(y(edgeTop - edgeH * 0.6), H);
-      strip(edge, E.w, y(edgeTop));
+      if (opts.ground !== false) { fill(y(edgeTop - edgeH * 0.6), H); strip(edge, E.w, y(edgeTop)); }
+      if (opts.ceil === false) return;
 
       // потолок: текстура над кромкой, снизу свисающая кромка (лианы, сосульки, кристаллы)
       const C = LAYOUT.ceil, ceilH = ceil ? C.w * ceil.height / ceil.width : 0.7;
@@ -239,6 +239,62 @@
       const solidPx = ceil ? firstSolidRow(ceil) / (ceil.naturalHeight || ceil.height) * ceilH * S : 0;
       fill(0, y(ceilTop) + solidPx + 3);
       strip(ceil, C.w, y(ceilTop));
+    }
+
+    /**
+     * Стены коридора: пол (fl) и потолок (ce) — ломаные. Заливка текстурой земли локации,
+     * по кромке — тёмный контур, светлый кант и мягкое свечение (пастельный «неон»).
+     */
+    drawWalls(ctx, view, W, H, camX, fl, ce, t) {
+      if (!fl && !ce) return;
+      const S = view[0], tex = this.i('ground');
+      const X = x => view[0] * x + view[4], Y = v => view[3] * v + view[5];
+      const halfW = W / 2 / S, x0 = camX - halfW - 3, x1 = camX + halfW + 3;
+      const pick = pts => {
+        const out = [];
+        for (let i = 0; i < pts.length; i++) {
+          const p = pts[i], nx = pts[i + 1], px = pts[i - 1];
+          if ((nx && nx[0] < x0) || (px && px[0] > x1)) continue;
+          out.push(p);
+        }
+        if (!out.length) out.push([x0, Hazards.profileAt(pts, x0)]);
+        if (out[0][0] > x0) out.unshift([x0, out[0][1]]);
+        if (out[out.length - 1][0] < x1) out.push([x1, out[out.length - 1][1]]);
+        return out;
+      };
+      const tileW = LAYOUT.ground.tileW * S, sh = ((-camX * S) % tileW + tileW) % tileW;
+      const fillShape = (pts, edgeY) => {
+        ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(X(p[0]), Y(p[1])) : ctx.moveTo(X(p[0]), Y(p[1])));
+        ctx.lineTo(X(pts[pts.length - 1][0]), edgeY); ctx.lineTo(X(pts[0][0]), edgeY); ctx.closePath();
+        ctx.clip();
+        if (tex) { const th = tileW * tex.height / tex.width; for (let yy = -th; yy < H + th; yy += th) for (let x = sh - tileW; x < W; x += tileW) ctx.drawImage(tex, x, yy, tileW + 1, th + 1); }
+        else { ctx.fillStyle = '#9c6b80'; ctx.fillRect(0, 0, W, H); }
+        ctx.restore();
+      };
+      // кромка стены — нарисованная полоса локации (трава / песок / снег), уложенная вдоль каждого отрезка ломаной
+      const edge = this.i('edge'), E = LAYOUT.edge;
+      const rim = (pts, down) => {
+        if (!edge) return;
+        const tw = E.w * S, th = tw * edge.height / edge.width, above = (E.lift + E.w * edge.height / edge.width * E.visibleTop) * S;
+        for (let i = 0; i + 1 < pts.length; i++) {
+          const ax = X(pts[i][0]), ay = Y(pts[i][1]), bx = X(pts[i + 1][0]), by = Y(pts[i + 1][1]);
+          const L = Math.hypot(bx - ax, by - ay); if (L < 0.5) continue;
+          const a = Math.atan2(by - ay, bx - ax), c = Math.cos(a), sn = Math.sin(a);
+          // у пола трава смотрит вверх, у потолка — вниз (зеркально по нормали)
+          if (down) ctx.setTransform(c, sn, sn, -c, ax, ay); else ctx.setTransform(c, sn, -sn, c, ax, ay);
+          const ofs = ((pts[i][0] * S) % tw + tw) % tw;   // узор привязан к миру, не «плывёт»
+          for (let x = -ofs - 2; x < L + 2; x += tw) {
+            const x0 = Math.max(x, -2), x1 = Math.min(x + tw, L + 2); if (x1 <= x0) continue;
+            const sx0 = (x0 - x) / tw * edge.width, sw = (x1 - x0) / tw * edge.width;
+            ctx.drawImage(edge, sx0, 0, sw, edge.height, x0, -above, x1 - x0, th);
+          }
+        }
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+      };
+      if (fl) { const p = pick(fl); fillShape(p, H + 10); rim(p, false); }
+      if (ce) { const p = pick(ce); fillShape(p, -10); rim(p, true); }
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
     }
 
     /** Атмосферные частицы в экранных координатах. */

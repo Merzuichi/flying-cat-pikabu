@@ -4,6 +4,21 @@
 (function () {
   const rows = window.LEVELS_COMPACT;
   if (!rows) return;
+  // правки из редактора уровней (js/levels_custom.js; в режиме разработчика — черновик из localStorage)
+  window.LEVELS_BASE = {};
+  let custom = window.LEVELS_CUSTOM || {};
+  try {
+    if (localStorage.getItem('cat_pikabu_dev') === '1') {
+      const draft = localStorage.getItem('cat_dev_levels');
+      if (draft) custom = JSON.parse(draft);
+    }
+  } catch (e) { /* хранилище недоступно — берём файл */ }
+  for (const [key, lv] of Object.entries(custom)) {
+    const [ci, li] = key.split('-').map(Number);
+    if (!lv || !rows[ci] || !(li >= 0)) continue;
+    window.LEVELS_BASE[key] = rows[ci][li];
+    rows[ci][li] = lv;
+  }
   const base = GAME_DATA.categories[0].levels[0];
   const tBlock = base.obstacles.find(o => o.sprite === 'Cub_Green_B'), tCoin = base.coins[0], tPortal = base.portal;
   const PORTAL_Y = 1.07;
@@ -38,9 +53,9 @@
     c.children.forEach(ch => { ch.x = x; ch.y = y; });
     return c;
   }
-  function portal(x) {
-    const p = clone(tPortal), dx = x - p.x, dy = PORTAL_Y - p.y;
-    p.x = x; p.y = PORTAL_Y;
+  function portal(x, y = PORTAL_Y) {
+    const p = clone(tPortal), dx = x - p.x, dy = y - p.y;
+    p.x = x; p.y = y;
     p.cols.forEach(col => { col.pts = col.pts.map(([a, b]) => [a + dx, b + dy]); });
     return p;
   }
@@ -60,10 +75,16 @@
   }
 
   function buildLevel(lv) {
-    const obstacles = lv.b.map(b => block(b)).concat((lv.s || []).map(spike), ...(lv.m || []).map(movers));
+    const obstacles = (lv.b || []).map(b => block(b)).concat((lv.s || []).map(spike), ...(lv.m || []).map(movers));
     obstacles.sort((a, b) => a.x - b.x);
-    return closeAfterPortal({ obstacles, coins: lv.c.map(coin), portal: portal(lv.p), deco: [] });
+    const out = closeAfterPortal({ obstacles, coins: (lv.c || []).map(coin), portal: portal(lv.p, lv.py), deco: [] });
+    // рельеф и ловушки (js/hazards.js): пол/потолок-ломаные, ловушки, звёзды, чекпоинты, ускорители
+    // чекпоинтов в игре нет (решение по монетизации: после проигрыша — «Продолжить» за рекламу или заново), lv.cp игнорируется
+    for (const k of ['fl', 'ce', 'hz', 'st', 'sp']) if (lv[k]) out[k] = lv[k];
+    if (out.hz) out.hz = out.hz.filter(h => h.x <= lv.p + 3);
+    return out;
   }
+  window.buildLevelCompact = buildLevel;   // редактор уровней (js/dev_editor.js)
   // бесконечный режим: дорога собирается при первом запуске (тысячи блоков, на загрузку игры не влияет)
   window.buildEndlessLevel = () => (window.ENDLESS_COMPACT ? buildLevel(window.ENDLESS_COMPACT) : null);
   // Safe first flight: learn vertical control before encountering lethal obstacles.

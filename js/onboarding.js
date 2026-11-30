@@ -29,21 +29,22 @@
   addEventListener('orientationchange', () => Orientation.refresh());
   Orientation.refresh();
 
+  // Обучение — три шага по времени, без замедления и без подсчёта нажатий:
+  // управление (CONTROL_S секунд) → монетки (COINS_S секунд) → портал (до финиша).
   const COPY = {
-    // Шаг «tap» — одно короткое нажатие для старта; шаг «practice» — три раза «удержи и отпусти»
-    // (засчитывается только нажатие длиннее HOLD_MS), чтобы было ясно: в полёте палец нужно держать.
-    en: {heading: 'TUTORIAL', practice: 'HOLD to fly up. RELEASE to glide down.', tapCount: 'HOLD, then RELEASE — 3 times', tap: 'TAP once to take off', control: 'A quick tap starts the flight.',
-      coins: 'Collect three coins', coinsBody: 'Hold to climb, release to drop down — fly through the coins.',
-      goal: 'Reach the portal', goalBody: 'Hold and release to steer into the purple portal.',
-      longer: 'Hold longer!', holdLabel: 'HOLD', tapLabel: 'TAP',
-      skip: 'Skip tutorial', resume: 'Continue', tapResume: 'Tap anywhere to continue'},
-    ru: {heading: 'ОБУЧЕНИЕ', practice: 'УДЕРЖИВАЙ — кот летит вверх. ОТПУСТИ — опускается.', tapCount: 'УДЕРЖИ и ОТПУСТИ — 3 раза', tap: 'НАЖМИ один раз, чтобы взлететь', control: 'Короткое нажатие запускает полёт.',
-      coins: 'Собери три монетки', coinsBody: 'Удерживай, чтобы подняться, отпускай, чтобы снизиться, — пролетай через монетки.',
-      goal: 'Доберись до портала', goalBody: 'Удерживай и отпускай, чтобы долететь до фиолетового портала.',
-      longer: 'Держи дольше!', holdLabel: 'ДЕРЖИ', tapLabel: 'НАЖМИ',
-      skip: 'Пропустить обучение', resume: 'Продолжить', tapResume: 'Нажми в любом месте, чтобы продолжить'},
+    en: {heading: 'TUTORIAL',
+      control: 'HOLD to fly up, RELEASE to go down', controlBody: 'Keep your finger on the screen to climb and let go to drop.',
+      coins: 'Collect the coins', coinsBody: 'Fly through the coins to pick them up.',
+      goal: 'Reach the portal', goalBody: 'The portal is the finish of every level.',
+      holdLabel: 'HOLD', skip: 'Skip tutorial'},
+    ru: {heading: 'ОБУЧЕНИЕ',
+      control: 'УДЕРЖИВАЙ — летишь вверх, ОТПУСТИ — вниз', controlBody: 'Держи палец на экране, чтобы подняться, и отпускай, чтобы снизиться.',
+      coins: 'Собирай монетки', coinsBody: 'Пролетай через монетки, чтобы их собрать.',
+      goal: 'Долети до портала', goalBody: 'Портал — финиш каждого уровня.',
+      holdLabel: 'ДЕРЖИ', skip: 'Пропустить обучение'},
   };
-  const HOLD_MS = 350;
+  const CONTROL_S = 5, COINS_S = 3;
+  const STEPS = ['control', 'coins', 'portal'];
   const el = document.getElementById('tutorial'), marker = document.getElementById('tutorialMarker');
   // индикатор удержания: кольцо вокруг руки заполняется, пока палец прижат; подпись ДЕРЖИ / НАЖМИ
   const promptEl = el.querySelector('.tutorial-prompt'), iconEl = document.getElementById('tutorialIcon');
@@ -54,8 +55,8 @@
   const flash = document.createElement('span'); flash.className = 'tutorial-flash hidden'; promptEl.appendChild(flash);
   const markers = [marker, ...[1,2].map(i => { const m = marker.cloneNode(); m.id = 'tutorialMarker' + i; marker.after(m); return m; })];
   const Tutorial = window.Tutorial = {
-    active: false, paused: false, stage: 'tap', elapsed: 0,
-    get timeScale() { return this.active && this.slowRemaining > 0 ? 0.12 : 1; },
+    active: false, paused: false, stage: 'control', elapsed: 0,
+    get timeScale() { return 1; },   // замедления времени в обучении больше нет
     begin(game, ci, li) {
       const force = this.forceNext;
       this.forceNext = false;
@@ -63,9 +64,8 @@
       this.fromPlay = false;
       this.end();
       if ((!force && !fromPlay) || ci !== 0 || li !== 0 || (!force && (Save.data.tutorialDone || Save.lastLevel(0) >= 0))) return false;
-      this.game = game; this.active = true; this.taps = 0;
-      this.slowRemaining = 0; this.coinSlowShown = false; this.portalSlowShown = false;
-      this.setStage('tap');
+      this.game = game; this.active = true;
+      this.setStage('control');
       document.getElementById('tapHint').classList.add('hidden');
       return true;
     },
@@ -73,46 +73,38 @@
       this.stage = stage; this.elapsed = 0;
       this.paused = false;
       const c = COPY[I18N.lang] || COPY.en;
-      const number = ['tap','practice'].includes(stage) ? 1 : stage === 'coins' ? 2 : 3;
+      const number = STEPS.indexOf(stage) + 1;
       document.getElementById('tutorialTitle').textContent = c.heading;
       document.getElementById('tutorialStep').textContent = number + ' / 3';
-      document.getElementById('tutorialProgress').style.width = (number / 3 * 100) + '%';
-      document.getElementById('tutorialBody').textContent = stage === 'tap' ? c.control : stage === 'practice' ? c.practice : stage === 'coins' ? c.coinsBody : c.goalBody;
+      document.getElementById('tutorialProgress').style.width = ((number - 1) / 3 * 100) + '%';
+      document.getElementById('tutorialBody').textContent = stage === 'control' ? c.controlBody : stage === 'coins' ? c.coinsBody : c.goalBody;
       document.getElementById('tutorialIcon').src = 'assets/art/ui/hand.webp';
-      document.getElementById('tutorialObjective').textContent = stage === 'tap' ? c.tap : stage === 'practice' ? c.tapCount : stage === 'coins' ? c.coins : c.goal;
+      document.getElementById('tutorialObjective').textContent = stage === 'control' ? c.control : stage === 'coins' ? c.coins : c.goal;
       document.getElementById('tutorialSkip').textContent = c.skip;
-      gestureLabel.textContent = stage === 'tap' ? c.tapLabel : c.holdLabel;
+      gestureLabel.textContent = c.holdLabel;
       el.classList.remove('holding', 'held');
-      const counter = document.getElementById('tutorialCounter');
-      counter.textContent = stage === 'coins' ? Math.min(3, this.game.runCoins) + '/3' : String(Math.max(0, 3 - this.taps));
-      counter.classList.toggle('hidden', !['practice','coins'].includes(stage));
-      el.classList.toggle('hidden', stage === 'flight' || stage === 'finish');
+      this.showTimer();
+      el.classList.remove('hidden');
       el.dataset.stage = stage;
       document.getElementById('tutorialShade').classList.toggle('hidden', !this.paused);
       window.UI?.applySys?.();
     },
-    /** Нажатие: на шаге «tap» просто стартуем, на шаге «practice» начинаем отсчёт удержания. */
+    /** Сколько секунд осталось на шаге (на шаге портала — без счётчика) и заполнение полоски шагов. */
+    showTimer() {
+      const counter = document.getElementById('tutorialCounter');
+      const total = this.stage === 'control' ? CONTROL_S : this.stage === 'coins' ? COINS_S : 0;
+      counter.classList.toggle('hidden', !total);
+      if (total) counter.textContent = String(Math.max(1, Math.ceil(total - this.elapsed)));
+      const number = STEPS.indexOf(this.stage);
+      const part = total ? Math.min(1, this.elapsed / total) : 0;
+      document.getElementById('tutorialProgress').style.width = ((number + part) / 3 * 100) + '%';
+    },
+    /** Нажатие и отпускание — только подсветка руки (кольцо «держи»), ничего не считается. */
     pressStart() {
-      if (!this.active || !['tap','practice'].includes(this.stage) || this.game.paused || Orientation.blocked) return;
-      if (this.stage === 'tap') { this.setStage('practice'); return; }
-      this.pressAt = performance.now();
-      el.classList.remove('held'); el.classList.add('holding');
-      clearTimeout(this.heldTimer);
-      this.heldTimer = setTimeout(() => { if (this.pressAt) el.classList.add('held'); }, HOLD_MS);
+      if (!this.active || this.game.paused || Orientation.blocked) return;
+      el.classList.add('holding', 'held');
     },
-    /** Отпускание: засчитываем только достаточно долгое удержание, на короткий тап — подсказка «Держи дольше». */
-    pressEnd() {
-      const at = this.pressAt; this.pressAt = 0;
-      clearTimeout(this.heldTimer);
-      el.classList.remove('holding', 'held');
-      if (!at || !this.active || this.stage !== 'practice') return;
-      const c = COPY[I18N.lang] || COPY.en;
-      if (performance.now() - at < HOLD_MS) { this.flash(c.longer, false); return; }
-      this.taps++;
-      document.getElementById('tutorialCounter').textContent = String(Math.max(0, 3 - this.taps));
-      this.flash('✓', true);
-      if (this.taps >= 3) { this.spawnCoins(); this.setStage('coins'); }
-    },
+    pressEnd() { el.classList.remove('holding', 'held'); },
     flash(text, ok) {
       flash.textContent = text; flash.classList.toggle('ok', ok);
       flash.classList.remove('hidden'); flash.style.animation = 'none'; void flash.offsetWidth; flash.style.animation = '';
@@ -139,30 +131,10 @@
       if (!UI.inGame || ['dead','lost','lose','none'].includes(g.state)) { this.end(); return; }
       if (g.paused || Orientation.blocked || g.state !== 'play') return;
       dt = Math.min(dt, 0.05);
-      this.slowRemaining = Math.max(0, (this.slowRemaining || 0) - dt);
-      if (this.stage === 'tap') this.setStage('practice');
-      if (this.stage === 'coins') {
-        const ahead = g.coins.find(c => !c.collected && c.d.x > g.pmX + GAME_DATA.params._startLocalX);
-        if (!this.coinSlowShown && ahead && ahead.d.x - g.pmX - GAME_DATA.params._startLocalX < 6) {
-          this.coinSlowShown = true; this.slowRemaining = 3;
-        }
-        document.getElementById('tutorialCounter').textContent = Math.min(3, g.runCoins) + '/3';
-        if (g.runCoins >= 3) { this.spawnPortal(); this.setStage('portal'); }
-        else {
-          const last = g.coins[g.coins.length - 1];
-          if (!last || last.d.x < g.pmX + GAME_DATA.params._startLocalX - 1) this.spawnCoins();
-        }
-      } else if (['portal','finish'].includes(this.stage)) {
-        const distance = g.portal.d.x - g.pmX - GAME_DATA.params._startLocalX;
-        if (!this.portalSlowShown && distance < 12) {
-          this.portalSlowShown = true; this.slowRemaining = 3;
-          this.setStage('portal');
-        }
-        if (this.stage === 'portal' && this.portalSlowShown && this.slowRemaining === 0) {
-          this.elapsed += dt;
-          if (this.elapsed >= 1.5) this.setStage('finish');
-        }
-      }
+      this.elapsed += dt;
+      if (this.stage === 'control' && this.elapsed >= CONTROL_S) { this.spawnCoins(); this.setStage('coins'); }
+      else if (this.stage === 'coins' && this.elapsed >= COINS_S) { this.spawnPortal(); this.setStage('portal'); }
+      this.showTimer();
       this.pointAtTarget();
     },
     pointAtTarget() {
@@ -196,7 +168,6 @@
     },
     end() {
       this.paused = false; this.active = false; this.portalSpawned = false;
-      this.slowRemaining = 0;
       el.classList.add('hidden'); markers.forEach(m => m.classList.add('hidden'));
       document.getElementById('tutorialShade').classList.add('hidden');
       window.UI?.applySys?.();

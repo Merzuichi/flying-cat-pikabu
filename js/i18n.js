@@ -153,6 +153,9 @@
   DICT.ru.reloadText = 'Прогресс изменился на другом устройстве или в другой вкладке. Перезагрузи игру, чтобы продолжить.';
   DICT.en.reloadBtn = 'Reload';
   DICT.ru.reloadBtn = 'Перезагрузить';
+  DICT.en.fromCheckpoint = 'From checkpoint';
+  DICT.ru.fromCheckpoint = 'С чекпоинта';
+  if (DICT.uk) DICT.uk.fromCheckpoint = 'З чекпоінта';
   DICT.en.cancelReset = 'Cancel';
   DICT.ru.cancelReset = 'Отмена';
   function resolve(code) {

@@ -112,6 +112,7 @@
       game.onStart = () => { $('tapHint').classList.add('hidden'); };
       game.onLose = () => this.showLose();
       game.onWin = () => this.showWin();
+      game.onStars = () => this.refreshStars();
       game.onCoins = () => {
         this.refreshCoins();
         // счётчик в HUD «баблится» при каждой подобранной монетке
@@ -294,6 +295,21 @@
       this.showLevelGrid(null);
     },
 
+    refreshStars() {
+      const g = this.game, n = g && g.stars ? g.stars.length : 0;
+      $('hudStars').classList.toggle('hidden', !n || !this.inGame);
+      if (n) $('hudStarsText').textContent = (g.runStars || 0) + '/' + n;
+    },
+
+    /** С последнего чекпоинта: без рекламы, собранное до него сохраняется. */
+    retryFromCheckpoint() {
+      $('result').classList.add('hidden');
+      $('skinGift').classList.add('hidden');
+      if (!this.game.respawnAtCheckpoint()) { this.startLevel(this.session.ci, this.session.li); return; }
+      $('tapHint').classList.remove('hidden');
+      this.applySys(); this.refreshCoins(); this.refreshStars();
+    },
+
     refreshCoins() {
       // пока монетки летят, счётчик показывает «старое» значение и прибавляет по одной
       const shown = this.coinShown != null ? this.coinShown : Save.coins;
@@ -358,7 +374,7 @@
       const n = this.levelCount(ci), last = Save.lastLevel(ci);
       let h = `<div class="grid-head"><button class="btn small yellow grid-back" id="gridBack"><img src="assets/art/ui/icon_back.webp" alt="${t('back')}"></button><span class="grid-title ts-text">${t('cat' + ci)}</span><span class="grid-stars ts-text">${starSvg(true)}${Save.starsTotal(ci, n)}/${n * 3}</span></div><div class="grid-tiles">`;
       for (let li = 0; li < n; li++) {
-        const open = li <= last + 1, st = Save.stars(ci, li);   // по порядку и в режиме разработчика; прыжок на любой уровень — из панели DEV
+        const open = Save.dev || li <= last + 1, st = Save.stars(ci, li);   // по порядку и в режиме разработчика; прыжок на любой уровень — из панели DEV
         h += `<button class="lv-tile${open ? '' : ' locked'}${li === last + 1 ? ' next' : ''}" data-li="${li}"${open ? '' : ' disabled'}>` +
           (open ? `<b class="ts-text">${li + 1}</b><span class="lv-stars">${[1, 2, 3].map(k => starSvg(k <= st)).join('')}</span>`
                 : `<img src="assets/art/ui/icon_lock.webp" alt="">`) + `</button>`;
@@ -658,6 +674,7 @@
       this.game.load(ci, li, training ? buildTutorialLevel() : null);
       this.applySys();
       this.refreshCoins();
+      this.refreshStars();
       this.checkRot();
     },
 
@@ -683,8 +700,9 @@
       Save.noteTry(s.ci, s.li, false);
       this.showResult('lose', t('lose'), canRevive ? t('reviveHint') : t('reviveUsed'), [
         canRevive && { html: adBtn(t('revive')), raw: true, cls: 'revive reward-action', fn: () => this.revive() },
-        { html: t('retry'), cls: canRevive ? 'green' : 'yellow', fn: () => Ads.interstitial(() => this.startLevel(s.ci, s.li)) },
-        { html: t('toMenu'), cls: 'violet', fn: () => this.goMenu(true) },
+        this.game.checkpoint && { html: t('fromCheckpoint'), cls: 'green', fn: () => this.retryFromCheckpoint() },
+        { html: t('retry'), cls: canRevive || this.game.checkpoint ? 'violet' : 'yellow', fn: () => Ads.interstitial(() => this.startLevel(s.ci, s.li)) },
+        !this.game.checkpoint && { html: t('toMenu'), cls: 'violet', fn: () => this.goMenu(true) },
       ]);
     },
 
@@ -696,7 +714,8 @@
       const coins = this.coinsThisRun();
       if (!s.committed) { s.committed = true; Save.noteTry(s.ci, s.li, true); Ads.levelWon(); if (coins > 0) Save.addCoins(coins); }
       const total = this.game.coins.length, ratio = total ? coins / total : 1;
-      const stars = 1 + (ratio >= 0.7 ? 1 : 0) + (ratio >= 0.9 ? 1 : 0);
+      // уровни с ловушками: звёзды — собранные на трассе (минимум одна за прохождение)
+      const stars = (this.game.stars || []).length ? Math.max(1, Math.min(3, this.game.runStars || 0)) : 1 + (ratio >= 0.7 ? 1 : 0) + (ratio >= 0.9 ? 1 : 0);
       Save.setStars(s.ci, s.li, stars);
       this.questProgress(s.ci, s.li, coins);
       const hasNext = this.hasNext();
@@ -903,7 +922,7 @@
       const view = [S, 0, 0, -S, w / 2 - camX * S, h / 2 + 0.875 * S];
       const ctx = cv.getContext('2d');
       this.menuLoc.drawBack(ctx, view, w, h, camX, { noSun: true });
-      this.menuLoc.drawTerrain(ctx, view, w, h, camX);
+      this.menuLoc.drawTerrain(ctx, view, w, h, camX, { ceil: false });   // в меню без полосы потолка — открытое небо
       this.menuLoc.drawAmbient(ctx, w, h, S);
     },
 

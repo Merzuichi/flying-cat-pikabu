@@ -10,6 +10,8 @@
   const STEP_UP = 1.15;   // блок не выше клетки: кот запрыгивает на него с земли и бежит по верху                            // перелезает ступеньку не выше этого
   const BODY_L = 0.30, BODY_R = 0.65;              // сколько тела кота слева/справа от центра может опираться на блок
   const BLOCK_LIFT = 0.4;
+  const CEIL_OFF = 5.13 - P._maxYPosition;         // от низа потолка до центра кота, когда он упёрся головой (≈0.83)
+  const circleHit = (x, y, r, poly) => colliderHits({ kind: 'circle', c: [x, y], r }, poly);
   // кадры атласов Epic Toon FX (assets/fx): puff — 2×2, pop — 3×3 (картинки ужаты до 512 px)
   const PUFF_FR = [[0, 0, 256, 256], [256, 0, 256, 256], [0, 256, 256, 256], [256, 256, 256, 256]];
   const POP_FR = [[171, 0, 170, 170], [341, 0, 171, 170], [0, 171, 170, 170]];
@@ -20,6 +22,8 @@
   const CAM_Y = (VIEW_TOP + VIEW_BOTTOM) / 2;
   const ORTHO = (VIEW_TOP - VIEW_BOTTOM) / 2;
   const MIN_VIEW_W = 16.8;     // сколько мира минимум видно по ширине (кот + обзор вперёд)
+  const HOP_RATE = 3.2, HOP_H = 0.24;   // подскоки кота при беге по земле: скачков в секунду и высота
+  const LEG_SWING = 32;                 // размах лап при беге вприпрыжку (градусы, как P._legsRunAngle)
 
   class Game {
     constructor(canvas) {
@@ -73,6 +77,7 @@
     // ------------------------------------------------------- уровень --
     load(ci, li, levelOverride) {
       this.endless = ci === 'endless';   // бесконечный режим: одна длинная дорога (levels_build.js)
+      this._lvOverride = levelOverride || null;
       const lv = levelOverride || (this.endless ? (GAME_DATA.endlessLevel || (GAME_DATA.endlessLevel = window.buildEndlessLevel())) : GAME_DATA.categories[ci].levels[li]);
       this.ci = ci; this.li = li;
       this.loc = Locations.forCategory(this.endless ? 0 : ci);
@@ -96,6 +101,17 @@
       this.coins = lv.coins.map(o => Object.assign(prep(o), { collected: false, k: 1, hidden: false, lev: 0 }));
       this.portal = lv.portal ? prep(lv.portal) : null;
       this.wallX = lv.wallX;
+      // рельеф, ловушки, звёзды, чекпоинты, ускорители (js/hazards.js, levels_traps.js)
+      this.fl = lv.fl || null; this.ce = lv.ce || null;
+      this.hazards = (lv.hz || []).map(h => Object.assign({}, h, { _span: Hazards.span(h) })).sort((a, b) => a._span[0] - b._span[0]);
+      this.stars = (lv.st || []).map(([x, y], i) => ({ x, y, i, got: false, k: 1 }));
+      this.cps = (lv.cp || []).map(x => ({ x, on: false }));
+      this.zones = lv.sp || [];
+      this.checkpoint = null;
+      this.crash = false;
+      this.shake = 0;
+      this.tPlay = 0;
+      this.runStars = 0;
       this.runCoins = 0;
       this.deco = lv.deco || [];
       this.maxDist = Math.max(0.0001, this.portal ? Math.abs(this.portal.d.x - this.pmX) : 1);
@@ -163,6 +179,8 @@
         else { this.input.down = this.input.up = false; this.updateMovers(); this.rig.updateWorld(null); this.fx.update(dt); this.loc.update(dt); return; }
       }
 
+      this.tPlay += dt;
+      this.crash = false;
       if (this.mv.enabled) this.updateMove(dt);
       this.updateInteraction();
       this.co.update(dt);
@@ -175,6 +193,7 @@
       for (const c of this.coins) if (!c.collected) c.lev = Math.sin(this.time * 4) * 0.08;
 
       if (!this.pi.gameOver) this.checkCollisions();
+      if (this.shake > 0) this.shake = Math.max(0, this.shake - dt * 2.5);
       this.fx.update(dt);
       this.loc.update(dt);
       this.updateEmotion();
@@ -204,12 +223,42 @@
         const top = d.y + (o.dy || 0) + 0.5 + LAND_OFFSET;
         if (mvY >= top - STEP_UP && top > floor) floor = top;
       }
+      // пол коридора: кот стоит и бежит по нему, на склонах его поднимает (как на пандусе)
+      if (this.fl) {
+        const top = Hazards.profileMax(this.fl, cx - BODY_L, cx + BODY_R) + LAND_OFFSET;
+        if (top > mvY + STEP_UP) {
+          // стена выше ступеньки прямо перед котом — удар (проверяется в checkCollisions)
+          this.crash = true;
+          const behind = Hazards.profileMax(this.fl, cx - BODY_L, cx) + LAND_OFFSET;
+          if (behind > floor) floor = behind;
+        } else if (top > floor) floor = top;
+      }
       return floor;
+    }
+
+    /** Верхняя граница для центра кота: потолок коридора (мягкий, как обычный потолок). */
+    computeCeil() {
+      if (!this.ce) return P._maxYPosition;
+      const cx = this.model.world ? this.model.world[4] : this.pmX + P._startLocalX;
+      const low = Hazards.profileMin(this.ce, cx - BODY_L, cx + BODY_R) - CEIL_OFF;
+      if (low < this.mv.y - STEP_UP) {   // нависающая стена спереди: удар головой
+        this.crash = true;
+        return Math.min(P._maxYPosition, Hazards.profileMin(this.ce, cx - BODY_L, cx) - CEIL_OFF);
+      }
+      return Math.min(P._maxYPosition, low);
+    }
+
+    /** Множитель скорости из зон-ускорителей. */
+    zoneMult(x) {
+      for (const z of this.zones) if (x >= z[0] && x <= z[1]) return z[2];
+      return 1;
     }
 
     updateMove(dt) {
       const mv = this.mv, t = this.time, held = this.input.held;
       const floorY = this.floorY = this.computeFloor();
+      const ceilY = this.ceilY = Math.max(floorY, this.computeCeil());
+      if (ceilY - floorY < 0.05 && this.ce) this.crash = true;   // потолок прижал к полу
       let atBottom = mv.y <= floorY + 0.01;
       if (atBottom) {
         if (mv.slideStart <= 0) mv.slideStart = t;
@@ -224,7 +273,7 @@
         }
       }
       // 1. движение вперёд
-      this.pmX += P._speed * mv.speedMult * dt;
+      this.pmX += P._speed * mv.speedMult * this.zoneMult(this.pmX + P._startLocalX) * dt;
 
       // 2. физика полёта
       if (held) {
@@ -237,9 +286,9 @@
         mv.vy -= P._accelerationDown * mult * dt;
       }
       mv.vy = Math.max(-P._maxVerticalSpeed, Math.min(P._maxVerticalSpeed, mv.vy));
-      mv.y = Math.max(floorY, Math.min(P._maxYPosition, mv.y + mv.vy * dt));
+      mv.y = Math.max(floorY, Math.min(ceilY, mv.y + mv.vy * dt));
 
-      const hitTop = mv.y >= P._maxYPosition && mv.vy > 0;
+      const hitTop = mv.y >= ceilY && mv.vy > 0;
       const hitBottom = mv.y <= floorY && mv.vy < 0;
       if (hitTop) {
         mv.vy = 0;
@@ -251,23 +300,17 @@
         const landV = -mv.vy;
         mv.vy = 0;
         if (!mv.wasBottom && landV > 1.5 && this.state === 'play') this.landFx(landV);
-        if (!mv.wasBottom && !mv.wallHit) { mv.wallHit = true; this.co.start(this.wallHitAnim(), 'move'); }
+        // при приземлении без сплющивания: кот сразу начинает бежать вприпрыжку (danceAnim), пыль — в landFx
         mv.wasBottom = true;
       } else mv.wasBottom = false;
 
-      const atTop = mv.y >= P._maxYPosition - 0.01;
+      const atTop = mv.y >= ceilY - 0.01;
       atBottom = mv.y <= floorY + 0.01;
       if ((atTop || atBottom) && !mv.wallHit && !mv.dance) this.co.start(this.danceAnim(), 'move');
 
-      // мерцающие искры за котом, пока он летит вверх
-      if (held && !atBottom && this.state === 'play' && t - (mv.sparkAt || 0) > 0.11) {
-        mv.sparkAt = t;
-        const w = this.model.world;
-        this.fx.burst(w[4] - 0.45, w[5] - 0.05, { count: 1, speed: [0.2, 0.8], vx0: P._speed * mv.speedMult * 0.55, angle: -Math.PI * 0.6, spread: 1.2, life: [0.45, 0.8], size: [0.09, 0.17], colors: ['#fff'], img: FXI(Math.random() < 0.5 ? 'sparkle' : 'glow'), gravity: 0.4, drag: 1.2, spin: 3, fadeIn: 0.05 });
-      }
       // 3. позиция
       this.model.x = P._startLocalX;
-      this.model.y = Math.max(floorY, Math.min(P._maxYPosition, mv.y + mv.danceY));
+      this.model.y = Math.max(floorY, Math.min(ceilY, mv.y + mv.danceY));
 
       // 4. наклон
       const target = atBottom ? P._slideTiltAngle : (held ? P._tiltAngleUp : P._tiltAngleDown);
@@ -306,18 +349,27 @@
       const mv = this.mv;
       mv.dance = true;
       let elapsed = 0;
-      const atWall = () => mv.y >= P._maxYPosition - 0.01 || mv.y <= this.floorY + 0.01;
+      const top = () => (this.ceilY != null ? this.ceilY : P._maxYPosition) - 0.01;
+      const atWall = () => mv.y >= top() || mv.y <= this.floorY + 0.01;
       while (atWall()) {
         elapsed += this.dt;
-        const atBottom = mv.y <= this.floorY + 0.01, atTop = mv.y >= P._maxYPosition - 0.01;
+        const atBottom = mv.y <= this.floorY + 0.01, atTop = mv.y >= top();
         const e = atBottom ? elapsed * P._danceBottomSpeed : elapsed;
         const t = (e % P._danceCycleDuration) / P._danceCycleDuration;
         const sv = t < 0.5 ? smooth01(t * 2) : smooth01((1 - t) * 2);
-        if (atBottom) { mv.danceY = 0; mv.danceTilt = 0; mv.danceScaleY = P._danceBottomSquatY; }
+        if (atBottom) {
+          // бег по земле: мелкие скачки (только картинка), в момент касания — сжатие, в воздухе — чуть вытянут
+          const ph = (elapsed * HOP_RATE) % 1, up = Math.sin(ph * Math.PI);   // 0 — касание, 1 — верх скачка
+          if (ph < (mv.hopPh || 0) && this.state === 'play') this.landFx(1);  // новое касание — клубок пыли
+          mv.hopPh = ph; mv.hopUp = up;
+          mv.danceY = up * HOP_H;
+          mv.danceScaleY = 1 + 0.06 * up - 0.14 * Math.pow(1 - up, 6);
+          mv.danceTilt = Math.sin(ph * Math.PI * 2) * 4;
+        }
         else { mv.danceY = atTop ? -sv * P._danceBounceAmount : 0; mv.danceTilt = 0; mv.danceScaleY = 1; }
         yield;
       }
-      mv.danceY = 0; mv.danceTilt = 0; mv.danceScaleY = 1; mv.dance = false;
+      mv.danceY = 0; mv.danceTilt = 0; mv.danceScaleY = 1; mv.dance = false; mv.hopPh = 0; mv.hopUp = 0;
     }
 
     // ----------------------------------------- PlayerInteraction.Update --
@@ -336,17 +388,19 @@
       const atBottom = this.mv.y <= this.floorY + 0.01 && this.state !== 'idle';
       const t = this.time;
       if (this.tail) {
-        const a = atBottom ? P._tailGroundAngleZ + Math.sin(t * P._tailGroundWiggleSpeed) * P._tailGroundWiggleAmount
+        const a = atBottom ? P._tailGroundAngleZ + Math.cos((this.mv.hopPh || 0) * Math.PI * 2) * 14   // хвост подпрыгивает в такт скачкам
           : Math.sin(t * P._tailWaveSpeed) * P._tailWaveAmount;
         this.tail.rot = this.tail.base.rot + a;
       }
       if (atBottom) {
         this.pi.legsAngle = 0;
         if (withSound) Sound.loop('step', true, P._legsRunSoundVolume, P._legsRunSoundPitch);
-        const cyc = (t * P._legsRunSpeed) % 1;
-        const a = Math.sin(cyc * Math.PI * 2) * P._legsRunAngle;
-        if (this.legL) this.legL.rot = this.legL.base.rot + a;
-        if (this.legR) this.legR.rot = this.legR.base.rot - a;
+        // бег вприпрыжку в такт скачкам (mv.hopPh из danceAnim): при касании лапы толкаются назад,
+        // в полёте выносятся вперёд под приземление; задняя лапа запаздывает — двойной «топ-топ»
+        const ph = this.mv.hopPh || 0, A = LEG_SWING;
+        const leg = d => -Math.cos(((ph - d) % 1 + 1) % 1 * Math.PI * 2) * A;
+        if (this.legL) this.legL.rot = this.legL.base.rot + leg(0);
+        if (this.legR) this.legR.rot = this.legR.base.rot + leg(0.12);
       } else {
         Sound.loop('step', false);
         const target = this.input.held ? P._legsFlyAngleZ : 0;
@@ -386,11 +440,8 @@
         const v0 = P._speed * this.mv.speedMult;            // перья наследуют скорость кота и остаются рядом
         this.fx.burst(ww[4] - 0.2, ww[5] - 0.05, { count: 3 + ((Math.random() * 2) | 0), speed: [1, 3], vx0: v0, angle: -Math.PI * 0.72, spread: 1.3,
           life: [1.1, 1.8], size: [0.18, 0.3], colors: ['#fff'], img: Engine.Assets.images['art:fx/feather'], gravity: 1.2, drag: 1.7, spin: 5, fadeIn: 0.05 });
-        // ветер от взмаха: две мягкие дуги остаются позади кота и расширяясь тают
-        this.fx.burst(ww[4] - 0.35, ww[5] - 0.35, { count: 2, speed: [0.2, 0.8], angle: -Math.PI * 0.6, spread: 1, life: [0.45, 0.7], size: [0.5, 0.8], grow: 0.9, colors: ['#fff'], img: FXI('wind'), rot0: 0, rotJitter: 0.5, spin: 0, drag: 1, fadeIn: 0.04 });
         { const wn = Sound.buffers.wind1 ? 'wind' + (1 + ((Math.random() * 3) | 0)) : null; if (wn) Sound.play(wn, 0.35, 0.9 + Math.random() * 0.25); }
         this.fx.burst(ww[4] - 0.1, ww[5] - 0.2, { count: 1, speed: [0, 0], vx0: v0 * 0.5, life: [0.28, 0.28], size: [0.25, 0.25], grow: 1.8, colors: ['#fff'], img: FXI('ring'), spin: 0 });
-        this.fx.burst(ww[4] - 0.2, ww[5] - 0.1, { count: 3, speed: [0.5, 1.6], vx0: v0 * 0.6, angle: -Math.PI * 0.7, spread: 1.4, life: [0.4, 0.7], size: [0.1, 0.18], colors: ['#fff'], img: FXI('sparkle'), drag: 2, spin: 4 });
       }
       const third = P._wingFlapDuration / 3, dm = Math.max(0.1, speedMult);
       const r0 = w.base.rot, up = r0 - P._wingFlapAngleUp, down = r0 - P._wingFlapAngleDown;
@@ -410,6 +461,12 @@
       return this.model.cols[0].pts.map(p => M.apply(m, p[0], p[1]));
     }
 
+    /** Хитбокс кота по физике: позиция mv.y, наклон и базовый масштаб модели, без анимаций. */
+    physPoly() {
+      const m = M.trs(this.pmX + P._startLocalX, this.mv.y, this.mv.tilt, this.mv.origSx, this.mv.origSy);
+      return this.model.cols[0].pts.map(p => M.apply(m, p[0], p[1]));
+    }
+
     checkCollisions() {
       const poly = this.playerPoly();
       const bb = bounds(poly);
@@ -425,6 +482,25 @@
       }
       // портал важнее препятствий за ним: кот, достигший портала, уже выиграл
       if (this.portal && this.pmX + P._startLocalX >= this.portal.d.x) { this.enterPortal(); return; }
+
+      const cx = this.pmX + P._startLocalX;
+      // физический хитбокс для ловушек и звёзд: без анимационных деформаций (сплющивание, подпрыгивание),
+      // ровно как в боте проверки уровней (tools/make_levels.cjs, catPoly)
+      const phys = this.physPoly();
+      // удар о стену коридора
+      const crash = this.crash; this.crash = false;
+      if (crash && !this.pi.invulnerable && !this.pi.gameOver) { this.deathCause = 'wall'; this.hitObstacle({ hitPlaying: true }); return; }
+      // ловушки
+      if (!this.pi.invulnerable) {
+        for (const h of this.hazards) {
+          if (h._span[0] > bb[2] + 0.5) break;
+          if (h._span[1] < bb[0] - 0.5) continue;
+          if (Hazards.shapes(h, this.tPlay).some(col => colliderHits(col, phys))) { this.deathCause = h.pit ? 'pit' : h.t; this.hitObstacle({ hitPlaying: true }); return; }   // причина — для метрик
+        }
+      }
+      // звёзды и чекпоинты — только в кадре, где кот уцелел
+      for (const s of this.stars) if (!s.got && Math.abs(s.x - cx) < 1.6 && circleHit(s.x, s.y, 0.55, phys)) this.collectStar(s);
+      for (const c of this.cps) if (!c.on && cx >= c.x) this.reachCheckpoint(c);
       // препятствия (OnCollisionEnter2D — только на входе в контакт)
       for (const o of this.obstacles) {
         if (o.bb[2] < bb[0] - 0.5) continue;
@@ -433,7 +509,7 @@
         const hit = near(o) && o.cols.some(col => !col.trigger && colliderHits(col, o.d.kind === 'spike' ? poly : bpoly, o.dy));
         const enter = hit && !o.touching;
         o.touching = hit;
-        if (enter && !this.pi.invulnerable && !this.pi.gameOver) { this.hitObstacle(o); return; }
+        if (enter && !this.pi.invulnerable && !this.pi.gameOver) { this.deathCause = o.d.kind === 'spike' ? 'spike_block' : 'block'; this.hitObstacle(o); return; }
       }
       // портал: засасывает всегда — и при касании, и если кот пролетел мимо него
       if (this.portal && (this.pmX + P._startLocalX >= this.portal.d.x || (near(this.portal) && this.portal.cols.some(col => colliderHits(col, poly))))) this.enterPortal();
@@ -462,6 +538,44 @@
       this.onCoins && this.onCoins();
     }
 
+    collectStar(s) {
+      s.got = true;
+      this.runStars++;
+      this.setEmotion('happy', 1.2);
+      if (Sound.buffers.coin_pop) [1.2, 1.6, 2].forEach((r, i) => setTimeout(() => Sound.play('coin_pop', 0.55, r), i * 60)); else Sound.play('coin', 0.6);
+      const T = Engine.Assets;
+      this.fx.burst(s.x, s.y, { count: 16, speed: [2, 5.5], life: [0.45, 0.8], size: [0.14, 0.26], colors: ['#fff'], img: T.images['art:fx/star'], drag: 2.5, spin: 6 });
+      this.fx.burst(s.x, s.y, { count: 1, speed: [0, 0], life: [0.4, 0.4], size: [0.6, 0.6], grow: 3, colors: ['#fff'], img: FXI('ring2'), spin: 0 });
+      this.onStars && this.onStars();
+    }
+
+    /** Чекпоинт: запоминаем точку, высоту и что собрано к этому моменту. */
+    reachCheckpoint(c) {
+      c.on = true;
+      this.checkpoint = { x: c.x, y: Math.max(this.mv.y, (this.floorY || P._minYPosition) + 0.4), t: this.tPlay,
+        coins: this.coins.map(k => k.collected), stars: this.stars.map(s => s.got), runCoins: this.runCoins, runStars: this.runStars };
+      if (Sound.buffers.coin_pop) Sound.play('coin_pop', 0.5, 1.5);
+      this.fx.burst(c.x, 0.5, { count: 14, speed: [1.5, 4], life: [0.5, 0.9], size: [0.12, 0.22], colors: ['#fff'], img: FXI('sparkle'), drag: 2.5, spin: 4 });
+    }
+
+    /** Начать заново с последнего чекпоинта: собранное после него возвращается на место. */
+    respawnAtCheckpoint() {
+      const cp = this.checkpoint;
+      if (!cp) return false;
+      const ci = this.ci, li = this.li, lvOverride = this._lvOverride || null;
+      this.load(ci, li, lvOverride);
+      this.pmX = cp.x - P._startLocalX;
+      this.tPlay = cp.t;
+      this.mv.y = cp.y; this.model.y = cp.y;
+      this.coins.forEach((k, i) => { if (cp.coins[i]) { k.collected = true; k.hidden = true; } });
+      this.stars.forEach((s, i) => { s.got = !!cp.stars[i]; });
+      this.cps.forEach(c => { c.on = c.x <= cp.x; });
+      this.runCoins = cp.runCoins; this.runStars = cp.runStars;
+      this.checkpoint = cp;
+      this.rig.x = this.pmX; this.rig.updateWorld(null);
+      return true;
+    }
+
     hitObstacle(o) {
       Sound.play('hit', 0.3);
       // проигрыш — короткий, как подбор монеты: тот же «поп», но две ноты вниз
@@ -479,6 +593,7 @@
       const pi = this.pi;
       pi.gameOver = true;
       this.mv.enabled = false;
+      this.shake = 1;
       Sound.loop('step', false);
       this.state = 'dead';
       this.setEmotion('hurt', 0);
@@ -580,7 +695,8 @@
     // ------------------------------------------------------- рендер --
     render() {
       const ctx = this.ctx, W = this.W, H = this.H, S = this.scale;
-      const camX = this.pmX, camY = CAM_Y;
+      const sh = this.shake > 0 ? this.shake * this.shake * 0.35 : 0;   // тряска при ударе
+      const camX = this.pmX + (sh ? (Math.random() - 0.5) * sh : 0), camY = CAM_Y + (sh ? (Math.random() - 0.5) * sh : 0);
       const view = this.view = [S, 0, 0, -S, W / 2 - camX * S, H / 2 + camY * S];
       const halfW = W / 2 / S;
       const x0 = camX - halfW - 2, x1 = camX + halfW + 2;
@@ -615,6 +731,64 @@
         for (const ch of d.children || []) drawSprite(ctx, view, ch.sprite, M.trs(ch.x, ch.y, ch.rot, ch.sx * o.pop, ch.sy * o.pop), ch);
       }
 
+      // ускорители: стрелки-шевроны на фоне
+      const chev = Engine.Assets.images['hz:chevrons'];
+      for (const z of this.zones) {
+        if (z[1] < x0 || z[0] > x1) continue;
+        for (let x = z[0] + 1; x < z[1]; x += 3) {
+          const a = 0.35 + 0.35 * Math.max(0, Math.sin(this.time * 6 - x * 0.8));
+          ctx.globalAlpha = a;
+          const yy = z[3] != null ? z[3] : 0.6;
+          if (chev && chev.naturalWidth) { const sx = view[0] * x + view[4], sy = view[3] * yy + view[5]; ctx.setTransform(1, 0, 0, 1, sx, sy); ctx.drawImage(chev, -1.1 * S, -0.55 * S, 2.2 * S, 1.1 * S); }
+          else { ctx.setTransform(S, 0, 0, -S, view[4], view[5]); ctx.strokeStyle = '#8be6d6'; ctx.lineWidth = 0.18; ctx.beginPath(); for (const o of [0, 0.5]) { ctx.moveTo(x - 0.3 + o, yy + 0.4); ctx.lineTo(x + o, yy); ctx.lineTo(x - 0.3 + o, yy - 0.4); } ctx.stroke(); }
+        }
+        ctx.globalAlpha = 1;
+      }
+
+      // ловушки — до стен: основания пил, гильотин, вертушек и прессов уходят в пол и потолок
+      const himg = this._himg || (this._himg = {});
+      for (const k of ['saw', 'mine', 'crystal', 'spikeball', 'blade', 'spike_pole', 'crusher', 'dumbbell', 'anchor', 'chain_link', 'chain_link_side', 'rail', 'post', 'plate', 'hub', 'arm', 'ram', 'sleeve', 'glow', 'flytrap', 'vine_stem', 'tumbleweed', 'dragon_head', 'dragon_body', 'icicle', 'laser_emitter', 'laser_beam']) himg[k] = Engine.Assets.images['hz:' + k];
+      himg.spike = Engine.Assets.images['hz:spike'] || loc.spike(); himg.spikeFull = !!Engine.Assets.images['hz:spike']; himg.shine = Locations.img('fx/shine'); himg.link = himg.chain_link; himg.linkSide = himg.chain_link_side; himg.fl = this.fl; himg.ce = this.ce;
+      // красное свечение вокруг смертельной части ловушек (под спрайтами), чтобы их было видно на любом фоне
+      ctx.save();
+      ctx.setTransform(view[0], view[1], view[2], view[3], view[4], view[5]);
+      ctx.shadowColor = 'rgb(255, 0, 40)';
+      ctx.fillStyle = 'rgb(255, 40, 70)';
+      ctx.beginPath();
+      for (const h of this.hazards) {
+        if (h._span[0] > x1 + 2) break;
+        if (h._span[1] < x0 - 2) continue;
+        for (const s of Hazards.shapes(h, this.tPlay)) {
+          if (s.kind === 'circle') { ctx.moveTo(s.c[0] + s.r, s.c[1]); ctx.arc(s.c[0], s.c[1], s.r, 0, Math.PI * 2); }
+          else { s.pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath(); }
+        }
+      }
+      const pulse = 0.85 + 0.15 * Math.sin(this.time * 5);
+      ctx.shadowBlur = 1.0 * S * pulse; ctx.fill(); ctx.fill();   // широкий мягкий ореол (два слоя — ярче)
+      ctx.shadowBlur = 0.4 * S * pulse; ctx.fill();               // плотнее у края
+      ctx.shadowBlur = 0.15 * S; ctx.fill();                      // яркая кромка
+      ctx.restore();
+      for (const h of this.hazards) {
+        if (h._span[0] > x1 + 2) break;
+        if (h._span[1] < x0 - 2) continue;
+        Hazards.draw(ctx, view, h, this.tPlay, himg);
+      }
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+
+      // стены коридора
+      loc.drawWalls(ctx, view, W, H, camX, this.fl, this.ce, this.time);
+
+      // чекпоинты: флажок и пунктир поперёк коридора
+      const flag = Engine.Assets.images['hz:checkpoint'];
+      for (const c of this.cps) {
+        if (c.x < x0 || c.x > x1) continue;
+        const fy = this.fl ? Hazards.profileAt(this.fl, c.x) : Hazards.GROUND, cy = this.ce ? Hazards.profileAt(this.ce, c.x) : Hazards.CEIL;
+        const sx = view[0] * c.x + view[4], sy = view[3] * (fy + 0.75) + view[5];
+        ctx.setTransform(1, 0, 0, 1, sx, sy);
+        if (flag && flag.naturalWidth) { const k = c.on ? 1 + 0.08 * Math.sin(this.time * 6) : 1; ctx.drawImage(flag, -0.3 * S * k, -0.8 * S * k, 0.91 * S * k, 1.6 * S * k); }
+      }
+
+
       // за порталом всё заполнено блоками: сплошная стена до края экрана (столкновение только с первой колонкой)
       if (this.wallX != null && x1 > this.wallX) {
         const ys = [-3, -2, -1, 0, 1, 2, 3, 4, 4.65];
@@ -632,8 +806,8 @@
         }
       }
 
-      // монеты: мягкое свечение + вращающийся блик
-      const shine = Locations.img('fx/shine');
+      // монеты и звёзды без сияния: светятся только ловушки (красный ореол выше)
+      const shine = null;
       for (const c of this.coins) {
         if (c.hidden) continue;
         const d = c.d;
@@ -649,8 +823,19 @@
         draw(d); (d.children || []).forEach(draw);
       }
 
+      // звёзды: большие, с ореолом и покачиванием
+      const starIm = Engine.Assets.images['hz:star'] || Engine.Assets.images['art:fx/star'];
+      for (const s of this.stars) {
+        if (s.got || s.x < x0 || s.x > x1) continue;
+        const bob = Math.sin(this.time * 3 + s.i) * 0.12, sx = view[0] * s.x + view[4], sy = view[3] * (s.y + bob) + view[5];
+        if (shine) { ctx.setTransform(1, 0, 0, 1, sx, sy); ctx.globalAlpha = 0.7; ctx.drawImage(shine, -1.2 * S, -1.2 * S, 2.4 * S, 2.4 * S); ctx.globalAlpha = 1; }
+        const a = Math.sin(this.time * 2 + s.i) * 0.15;
+        ctx.setTransform(Math.cos(a), Math.sin(a), -Math.sin(a), Math.cos(a), sx, sy);
+        if (starIm && starIm.naturalWidth) ctx.drawImage(starIm, -0.6 * S, -0.6 * S, 1.2 * S, 1.2 * S);
+      }
+
       // земля и потолок поверх блоков: блоки у пола и потолка «уходят» за кромки
-      loc.drawTerrain(ctx, view, W, H, camX);
+      loc.drawTerrain(ctx, view, W, H, camX, { ground: !this.fl, ceil: !this.ce });
 
       // кот
       const blink = this.pi && this.pi.invulnerable && Math.floor(this.time * 12) % 2 === 0;
@@ -689,28 +874,6 @@
         ctx.globalAlpha = 1;
       }
       drawSprite(ctx, view, p.sprite, M.trs(p.x, p.y + bob, p.rot, p.sx * pulse, p.sy * pulse), p);
-
-      // вихрь внутри рамки: вращающиеся спиральные рукава поверх фиолетового зеркала
-      const rx = 0.62 * S * pulse, ry = 1.22 * S * pulse;
-      ctx.save();
-      ctx.setTransform(1, 0, 0, 1, sx, sy);
-      ctx.beginPath(); ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2); ctx.clip();
-      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, ry);
-      g.addColorStop(0, `rgba(255,255,255,${0.55 + 0.25 * Math.sin(t * 4)})`); g.addColorStop(0.5, 'rgba(214,190,255,.25)'); g.addColorStop(1, 'rgba(160,120,230,0)');
-      ctx.fillStyle = g; ctx.fillRect(-rx, -ry, rx * 2, ry * 2);
-      ctx.scale(1, ry / rx);
-      ctx.rotate(-t * 2.2);
-      ctx.lineCap = 'round';
-      for (let arm = 0; arm < 3; arm++) {
-        ctx.beginPath();
-        for (let i = 0; i <= 30; i++) {
-          const k = i / 30, a = arm * Math.PI * 2 / 3 + k * Math.PI * 1.6, r = k * rx * 1.05;
-          i ? ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r) : ctx.moveTo(0, 0);
-        }
-        ctx.strokeStyle = arm % 2 ? 'rgba(255,255,255,.55)' : 'rgba(255,214,240,.5)';
-        ctx.lineWidth = 0.12 * S; ctx.stroke();
-      }
-      ctx.restore();
 
       // искры, которые затягивает в портал по спирали
       const star = Engine.Assets.images['art:fx/star'];

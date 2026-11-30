@@ -27,7 +27,7 @@
       let h = '<h4>Категория</h4><div class="row">' + cats.map((c, i) => `<button class="cat ${i === ci ? 'on' : ''}" data-c="${i}">${c.name}</button>`).join('') + '</div>';
       h += '<h4>Уровень (' + cats[ci].name + ')</h4><div class="row">' + cats[ci].levels.map((_, i) => `<button class="${UI.inGame && cur.ci === ci && cur.li === i ? 'on' : ''}" data-l="${i}">${i + 1}</button>`).join('') + '</div>';
       h += '<h4>Скин</h4><div class="row">' + Object.keys(Art.SKIN_DIR).map(id => `<button class="${Save.skin === id ? 'on' : ''}" data-s="${id}">${Art.skinName(id)}</button>`).join('') + '</div>';
-      h += '<h4>Прочее</h4><div class="row"><button data-a="menu">В меню</button><button data-a="endless">∞ Бесконечный</button><button data-a="toon">Мультфильм</button><button data-a="tries">Попытки</button><button data-a="unlock">Открыть все категории</button><button data-a="reset" class="danger">Сбросить прогресс</button></div>';
+      h += '<h4>Прочее</h4><div class="row"><button data-a="editor" class="cat">✎ Редактор уровня</button><button data-a="tutorial" class="cat">🎓 Обучение</button><button data-a="menu">В меню</button><button data-a="endless">∞ Бесконечный</button><button data-a="toon">Мультфильм</button><button data-a="tries">Попытки</button><button data-a="unlock">Открыть все категории</button><button data-a="reset" class="danger">Сбросить прогресс</button></div>';
       panel.innerHTML = h;
       panel.onclick = e => {
         const b = e.target.closest('button'); if (!b) return;
@@ -35,6 +35,8 @@
         else if (b.dataset.l != null) { Save.setUnlocked(ci, true); UI.startLevel(ci, +b.dataset.l); panel.style.display = 'none'; }
         else if (b.dataset.s) { Save.data.skin = b.dataset.s; Save.data.owned[b.dataset.s] = true; Save.commit(); UI.game.applySkin(); this.build(panel); if (UI.refreshShop) UI.refreshShop(); }
         else if (b.dataset.a === 'endless') { UI.startLevel('endless', 0); panel.style.display = 'none'; }
+        else if (b.dataset.a === 'tutorial') { panel.style.display = 'none'; Tutorial.forceNext = true; UI.startLevel(0, 0); }
+        else if (b.dataset.a === 'editor') { panel.style.display = 'none'; const s = UI.inGame && UI.session && UI.session.ci !== 'endless' ? UI.session : { ci, li: 0 }; LevelEditor.open(s.ci, s.li); }
         else if (b.dataset.a === 'menu') { UI.showMenu(); panel.style.display = 'none'; }
         else if (b.dataset.a === 'reset') {
           if (!b.classList.contains('armed')) {   // подтверждение на самой кнопке: системный confirm() в некоторых окнах не показывается

@@ -1,9 +1,9 @@
 // Точка входа: SDK → язык → сохранения → ассеты → игра.
 (async function () {
   // запрет контекстного меню, выделения и жестов браузера
-  ['contextmenu', 'selectstart', 'dragstart', 'gesturestart'].forEach(ev => document.addEventListener(ev, e => e.preventDefault()));
+  ['contextmenu', 'selectstart', 'dragstart', 'gesturestart'].forEach(ev => document.addEventListener(ev, e => { if (!(e.target.closest && e.target.closest('.dev-ed'))) e.preventDefault(); }));
   // прокрутку разрешаем только внутри списков (уровни, магазин)
-  document.addEventListener('touchmove', e => { if (!e.target.closest('.category-list, .skin-list')) e.preventDefault(); }, { passive: false });
+  document.addEventListener('touchmove', e => { if (!e.target.closest('.category-list, .skin-list, .dev-scroll')) e.preventDefault(); }, { passive: false });
   document.addEventListener('wheel', e => { if (e.ctrlKey) e.preventDefault(); }, { passive: false });
 
   const loadingText = document.getElementById('loadingText');
@@ -22,6 +22,8 @@
   Object.assign(images, Art.skinImages(Save.skin)); // выбранный скин нужен сразу (герой меню)
   // при запуске грузим только первую локацию, остальные — в фоне после старта
   Object.assign(images, Locations.allImages(['forest']));
+  // спрайты ловушек (нарисованы Codex, art_src/prompt_traps.txt)
+  for (const k of ['saw', 'mine', 'crystal', 'spikeball', 'blade', 'spike_pole', 'crusher', 'checkpoint', 'star', 'chevrons', 'anchor', 'spike', 'chain_link', 'chain_link_side', 'rail', 'post', 'plate', 'hub', 'arm', 'ram', 'sleeve', 'flytrap', 'vine_stem', 'tumbleweed', 'dragon_head', 'dragon_body', 'icicle', 'laser_emitter', 'laser_beam']) images['hz:' + k] = 'assets/art/hz/' + k + '.webp';
   await Promise.all([
     Engine.Assets.load(images, p => { loadingText.textContent = Math.round(p * 100) + '%'; }),
     document.fonts && document.fonts.load('900 20px TS').catch(() => {}),
@@ -44,12 +46,19 @@
   Object.keys(rest).forEach(k => { if (Engine.Assets.images[k]) delete rest[k]; });
   Engine.Assets.load(rest);
 
-  let last = performance.now();
+  // Физика — фиксированным шагом 1/60 с (как у бота tools/make_levels.cjs): прохождение не зависит от частоты
+  // экрана (30, 60, 120, 144 Гц). Рендер — раз в кадр браузера.
+  const STEP = 1 / 60;
+  let last = performance.now(), acc = 0;
   function frame(now) {
-    const dt = (now - last) / 1000;
+    const dt = Math.min(0.25, (now - last) / 1000);
     last = now;
     if (UI.inGame) {
-      game.update(dt * Tutorial.timeScale);
+      acc += dt * Tutorial.timeScale;
+      let steps = 0;
+      while (acc >= STEP && steps < 8) { game.update(STEP); acc -= STEP; steps++; }
+      if (steps === 8) acc = 0;           // вкладка «проснулась» после долгой паузы — не догоняем
+      if (game.paused) acc = 0;
       game.render();
       Tutorial.update(dt);
     }
