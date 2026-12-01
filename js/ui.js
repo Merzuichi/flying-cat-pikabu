@@ -51,9 +51,10 @@
       });
     },
 
-    rewarded(onReward) {
+    rewarded(onReward, place) {
       if (this.busy) return;
       this.busy = true;
+      Platform.adPlace = place;   // с какой кнопки смотрят — для метрик
       Platform.showRewarded(() => { onReward(); Sound.ui('buy'); }, rewarded => {
         this.busy = false;
         if (rewarded) this.lastRewarded = performance.now() / 1000;
@@ -144,14 +145,14 @@
       document.querySelectorAll('.close-btn').forEach(b => b.onclick = () => this.closePanels());
       document.querySelectorAll('[data-reward-coins]').forEach(b => b.onclick = () => {
         const from = b.getBoundingClientRect();
-        Ads.rewarded(() => this.giveCoins(10, from));
+        Ads.rewarded(() => this.giveCoins(10, from), 'coins');
       });
 
       $('endlessBtn').onclick = () => { Sound.ui('click'); this.startLevel('endless', 0); };
       $('btnDaily').onclick = () => {
         if (Save.dailyLeft() > 0) return;
         const from = $('btnDaily').getBoundingClientRect();
-        Ads.rewarded(() => { Save.claimDaily(); this.giveCoins(25, from); this.updateDaily(); });
+        Ads.rewarded(() => { Save.claimDaily(); this.giveCoins(25, from); this.updateDaily(); }, 'daily');
       };
 
       const tgl = $('tglSounds');
@@ -612,7 +613,7 @@
               Save.addAdView(skin.id);
               if (Save.adViews(skin.id) >= skin.ads) { Save.setOwned(skin.id); Save.selectSkin(skin.id); this.skinUnlockEffect(skin, card); return; }
               this.buildShop();
-            });
+            }, 'skin_shop');
             card.appendChild(b);
           }
         }
@@ -698,10 +699,13 @@
       this.trialSkin = null; this.giftSkin = null;   // подарочный скин пропадает после проигрыша
       if (this.game.endless) { this.showEndless(false); return; }
       Save.noteTry(s.ci, s.li, false);
+      // на уровнях 1-1…1-3 «Заново» без полноэкранной рекламы: новичок часто гибнет и не должен получать её за это
+      const again = () => this.startLevel(s.ci, s.li);
+      const retry = () => (+s.ci === 0 && +s.li < 3 ? again() : Ads.interstitial(again));
       this.showResult('lose', window.Praise && Praise.cheerTitle ? Praise.cheerTitle() : t('lose'), canRevive ? t('reviveHint') : (window.Praise && Praise.cheer ? Praise.cheer() : ''), [
         canRevive && { html: adBtn(t('revive')), raw: true, cls: 'revive reward-action', fn: () => this.revive() },
         this.game.checkpoint && { html: t('fromCheckpoint'), cls: 'green', fn: () => this.retryFromCheckpoint() },
-        { html: t('retry'), cls: 'yellow', fn: () => Ads.interstitial(() => this.startLevel(s.ci, s.li)) },
+        { html: t('retry'), cls: 'yellow', fn: () => retry() },
         !this.game.checkpoint && { html: t('toMenu'), cls: 'green', fn: () => this.goMenu(true) },
       ]);
     },
@@ -774,7 +778,7 @@
         $('result').classList.add('hidden');
         this.game.revive();
         this.applySys();
-      });
+      }, 'revive');
     },
 
     doubleCoins() {
@@ -787,7 +791,7 @@
         s.x2Used = true;
         if (extra > 0) this.giveCoins(extra, from);
         this.showWin();
-      });
+      }, 'x2');
     },
 
     /** Парящий кружок со случайным скином справа от окна победы: за рекламу скин даётся временно, до первого проигрыша. */
@@ -817,7 +821,7 @@
         const bw = x1 - x0 + 1, bh = y1 - y0 + 1, k = W * 0.8 / Math.max(bw, bh);
         c.drawImage(off, x0, y0, bw, bh, (W - bw * k) / 2, (W - bh * k) / 2, bw * k, bh * k);
       }
-      el.onclick = active ? null : () => Ads.rewarded(() => { this.trialSkin = this.giftSkin; this.showWin(); });
+      el.onclick = active ? null : () => Ads.rewarded(() => { this.trialSkin = this.giftSkin; this.showWin(); }, 'skin_gift');
       el.classList.remove('hidden');
     },
 

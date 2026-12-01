@@ -4,7 +4,7 @@
 // Без ID пользователя и сессии. Пока METRIKA_ID = 0 — ничего не отправляется; локально события пишутся в консоль.
 (function () {
   const METRIKA_ID = 114773308;      // счётчик Яндекс Метрики «Летающий кот — Пикабу» (merzuichi.github.io/flying-cat-pikabu)
-  const VERSION = '20261130_traps';
+  const VERSION = '20261201c_traps';
   const TAG = 'https://mc.yandex.ru/metrika/tag.js';
   const live = METRIKA_ID > 0 && !Platform.isDev;
   const debug = Platform.isDev;
@@ -116,7 +116,8 @@
   UI.revive = function () { const s = this.session; send('revive_click', { [s ? lvKey(s.ci, s.li) : '?']: 1 }); return revive(); };
   const showRewarded = Platform.showRewarded.bind(Platform);
   Platform.showRewarded = function (onReward, onDone) {
-    return showRewarded(onReward, ok => { send('ad_rewarded', { [ok ? 'watched' : 'not_watched']: 1 }); onDone && onDone(ok); });
+    const place = this.adPlace || 'other';
+    return showRewarded(onReward, ok => { send('ad_rewarded', { [ok ? 'watched' : 'not_watched']: { [place]: 1 } }); onDone && onDone(ok); });
   };
   const showInterstitial = Platform.showInterstitial.bind(Platform);
   Platform.showInterstitial = function (cb) {
