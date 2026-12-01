@@ -225,7 +225,7 @@
 
   // ------------------------------------------ «Сборщик монет!» и «Лучший полёт!» --
   const COIN_STREAK = 15;                       // монет подряд (без гибели) для «Сборщик монет!»
-  const AIR_TIME = 3, AIR_BOOST = 1.3, AIR_BOOST_T = 2, AIR_COOLDOWN = 12;   // полёт без касаний → «Лучший полёт!» и рывок скорости (учтён ботом tools/make_levels.cjs)
+  const AIR_TIME = 3, AIR_BOOST = 1.15, AIR_BOOST_T = 2, AIR_COOLDOWN = 12;   // полёт без касаний → «Лучший полёт!» и рывок скорости (учтён ботом tools/make_levels.cjs)
   const RUN_TIME = 4, RUN_COOLDOWN = 12;        // бег по земле без остановки → «Лучший бегунок!»
   const say = (ru, en, colors) => show(window.I18N && I18N.lang === 'ru' ? ru : en, colors);
 

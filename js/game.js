@@ -4,7 +4,8 @@
   const P = GAME_DATA.params;
   // Скорость полёта: в Unity-прототипе было 8 (×1.8 при скольжении по земле) — теперь быстрее.
   P._speed = 10;
-  P._slideSpeedMultiplier = 1.5;
+  const SPEED_BONUS = 4;   // v12: прибавка к скорости каждого уровня (так же в tools/make_levels.cjs)
+  P._slideSpeedMultiplier = 1.25;   // меньше разгон по земле — выгоднее летать (так же в tools/make_levels.cjs)
   // Платформы: кот опирается на верх блоков (как на землю) и может бежать по ним.
   const LAND_OFFSET = P._minYPosition - (-3.49);   // насколько центр кота выше поверхности, когда он стоит (≈0.19)
   const STEP_UP = 1.15;   // блок не выше клетки: кот запрыгивает на него с земли и бежит по верху                            // перелезает ступеньку не выше этого
@@ -108,6 +109,7 @@
       this.stars = (lv.st || []).map(([x, y], i) => ({ x, y, i, got: false, k: 1 }));
       this.cps = (lv.cp || []).map(x => ({ x, on: false }));
       this.zones = lv.sp || [];
+      this.speed = lv.spd ? lv.spd + SPEED_BONUS : P._speed;   // скорость уровня: spd 6.5…9.5 из levels_traps.js + 4 → 10.5 на 1-1, 13.5 на 5-15
       this.checkpoint = null;
       this.crash = false;
       this.shake = 0;
@@ -279,7 +281,7 @@
         }
       }
       // 1. движение вперёд
-      this.pmX += P._speed * mv.speedMult * this.zoneMult(this.pmX + P._startLocalX) * dt;
+      this.pmX += (this.speed || P._speed) * mv.speedMult * this.zoneMult(this.pmX + P._startLocalX) * dt;
 
       // 2. физика полёта
       if (held) {
@@ -443,7 +445,7 @@
       if (this.time - (this._flapFx || 0) > 0.14) {
         this._flapFx = this.time;
         const ww = w.world;
-        const v0 = P._speed * this.mv.speedMult;            // перья наследуют скорость кота и остаются рядом
+        const v0 = (this.speed || P._speed) * this.mv.speedMult;            // перья наследуют скорость кота и остаются рядом
         this.fx.burst(ww[4] - 0.2, ww[5] - 0.05, { count: 3 + ((Math.random() * 2) | 0), speed: [1, 3], vx0: v0, angle: -Math.PI * 0.72, spread: 1.3,
           life: [1.1, 1.8], size: [0.18, 0.3], colors: ['#fff'], img: Engine.Assets.images['art:fx/feather'], gravity: 1.2, drag: 1.7, spin: 5, fadeIn: 0.05 });
         { const wn = Sound.buffers.wind1 ? 'wind' + (1 + ((Math.random() * 3) | 0)) : null; if (wn) Sound.play(wn, 0.35, 0.9 + Math.random() * 0.25); }

@@ -81,7 +81,7 @@
     const out = closeAfterPortal({ obstacles, coins: (lv.c || []).map(coin), portal: portal(lv.p, lv.py), deco: [] });
     // рельеф и ловушки (js/hazards.js): пол/потолок-ломаные, ловушки, звёзды, чекпоинты, ускорители
     // чекпоинтов в игре нет (решение по монетизации: после проигрыша — «Продолжить» за рекламу или заново), lv.cp игнорируется
-    for (const k of ['fl', 'ce', 'hz', 'st', 'sp']) if (lv[k]) out[k] = lv[k];
+    for (const k of ['fl', 'ce', 'hz', 'st', 'sp', 'spd']) if (lv[k]) out[k] = lv[k];
     // ускорители: в зоне со стрелками кот летит быстрее
     // множитель берётся из уровня (генератор и бот считают с ним же); BOOST — только если в данных его нет
     if (out.sp) out.sp = out.sp.map(z => [z[0], z[1], z[2] || BOOST, z[3]]);
@@ -92,7 +92,7 @@
   // бесконечный режим: дорога собирается при первом запуске (тысячи блоков, на загрузку игры не влияет)
   window.buildEndlessLevel = () => (window.ENDLESS_COMPACT ? buildLevel(window.ENDLESS_COMPACT) : null);
   // Safe first flight: learn vertical control before encountering lethal obstacles.
-  window.buildTutorialLevel = () => buildLevel({ b: [], p: 1000000, c: [] });
+  window.buildTutorialLevel = () => buildLevel({ b: [], p: 1000000, c: [], spd: 6.5 });
   window.buildTutorialCoins = (x, y) => Array.from({length: 5}, (_, i) => coin([x + 7 + i * 4, y]));
   window.buildTutorialPortal = x => portal(x);
 
