@@ -245,7 +245,7 @@
      * Стены коридора: пол (fl) и потолок (ce) — ломаные. Заливка текстурой земли локации,
      * по кромке — тёмный контур, светлый кант и мягкое свечение (пастельный «неон»).
      */
-    drawWalls(ctx, view, W, H, camX, fl, ce, t) {
+    drawWalls(ctx, view, W, H, camX, fl, ce, t, isl) {
       if (!fl && !ce) return;
       const S = view[0], tex = this.i('ground');
       const X = x => view[0] * x + view[4], Y = v => view[3] * v + view[5];
@@ -294,6 +294,19 @@
       };
       if (fl) { const p = pick(fl); fillShape(p, H + 10); rim(p, false); }
       if (ce) { const p = pick(ce); fillShape(p, -10); rim(p, true); }
+      // каменные острова посреди коридора: та же земля и кромка — сверху «трава», снизу свисающая кромка
+      for (const h of isl || []) {
+        const top = h.top, bot = h.bot;
+        if (top[top.length - 1][0] < x0 || top[0][0] > x1) continue;
+        const poly = Hazards.islandPts(h);
+        ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.beginPath(); poly.forEach((p, i) => i ? ctx.lineTo(X(p[0]), Y(p[1])) : ctx.moveTo(X(p[0]), Y(p[1]))); ctx.closePath();
+        ctx.clip();
+        if (tex) { const th = tileW * tex.height / tex.width; for (let yy = -th; yy < H + th; yy += th) for (let x = sh - tileW; x < W; x += tileW) ctx.drawImage(tex, x, yy, tileW + 1, th + 1); }
+        else { ctx.fillStyle = '#9c6b80'; ctx.fillRect(0, 0, W, H); }
+        ctx.restore();
+        rim(top, false); rim(bot, true);
+      }
       ctx.setTransform(1, 0, 0, 1, 0, 0);
     }
 

@@ -86,11 +86,18 @@
     if (k < 0.7) return { y: h.floor, grow: 0, gone: true, shake: 0 };
     return { y: h.top, grow: (k - 0.7) / 0.3, shake: 0 };
   }
-  /** Лазер: выключен, мигает предупреждением (безопасно), включён. */
+  /**
+   * Лазер: выключен → заряжается (предупреждение, безопасно) → включён. Фаза цикла k: 0…0,40 выключен,
+   * 0,40…0,72 заряд (~1,2 с), 0,72…0,97 луч (смертелен), 0,97…1 гаснет. Луч смертелен, только пока он виден полностью.
+   */
+  const LASER_WARN = 0.40, LASER_ON = 0.72, LASER_END = 0.97;
+  function laserK(h, t) { let k = ((t + (h.ph || 0) * (h.mp || 2.6)) / (h.mp || 2.6)) % 1; if (k < 0) k += 1; return k; }
   function laserState(h, t) {
-    let k = ((t + (h.ph || 0) * (h.mp || 2.6)) / (h.mp || 2.6)) % 1; if (k < 0) k += 1;
-    return k < 0.45 ? 'off' : k < 0.65 ? 'warn' : 'on';
+    const k = laserK(h, t);
+    return k < LASER_WARN ? 'off' : k < LASER_ON ? 'warn' : k < LASER_END ? 'on' : 'off';
   }
+  /** Остров: верхняя ломаная top и нижняя bot (обе слева направо, концы общие) → замкнутый контур. */
+  function islandPts(h) { return h.top.concat(h.bot.slice().reverse()); }
   const rot = (x, y, a) => [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)];
   const rect = (cx, cy, w, h, a = 0) => [[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]].map(([x, y]) => { const r = rot(x, y, a); return [cx + r[0], cy + r[1]]; });
   const circle = (c, r) => ({ kind: 'circle', c, r });
@@ -179,6 +186,7 @@
         return [poly([[p.x - w, p.y], [p.x + w, p.y], [p.x, p.y - L * 0.95]])];
       }
       case 'laser': return laserState(h, t) === 'on' ? [poly(rect(h.x, (h.top + h.bot) / 2, 0.3, h.top - h.bot))] : [];
+      case 'island': return [poly(islandPts(h))];   // каменный остров посреди коридора: касание смертельно
       case 'spikes': {   // ряд шипов на поверхности: (x,y) — основание первого, ang — куда смотрят острия
         const out = [], a = deg(h.ang || 0), n = h.n || 1, step = h.step || 1;
         const tx = Math.cos(a), ty = Math.sin(a);          // вдоль поверхности (острия «вверх» при ang = 0)
@@ -206,6 +214,7 @@
       case 'weed': return [h.x - (h.mx || 2.5) - 1.5, h.x + (h.mx || 2.5) + 1.5];
       case 'dragon': return [h.x - 1, h.x + (h.n || 6) * (h.sp || 0.75) + 1];
       case 'flytrap': case 'icicle': case 'laser': return [h.x - 1, h.x + 1];
+      case 'island': { const p = islandPts(h); return [Math.min(...p.map(q => q[0])) - 1, Math.max(...p.map(q => q[0])) + 1]; }
       default: return [h.x - (h.r || 1) - ext - (h.len || 0) / 2, h.x + (h.r || 1) + ext + (h.len || 0) / 2];
     }
   }
@@ -299,6 +308,74 @@
   }
   /** Ступица (картинка hz:hub). */
   function hub(ctx, view, I, x, y, r) { sprite(ctx, view, I.hub, x, y, r * 2, r * 2, 0); }
+
+  // ---- лазер: свечение рисуется кодом поверх спрайта излучателя ----
+  /** Мягкое круглое свечение в экранных координатах (режим «lighter» уже включён снаружи). */
+  function orb(ctx, x, y, r, c0, c1) {
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, c0); g.addColorStop(0.35, c1); g.addColorStop(1, 'rgba(255,40,140,0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
+  }
+  /** Концы луча: [{x, y, emit}] в экранных координатах; wall задаёт, где излучатель, второй конец — свободный. */
+  function laserEnds(view, h) {
+    const X = view[0] * h.x + view[4], yTop = view[3] * h.top + view[5], yBot = view[3] * h.bot + view[5];
+    return { X, yTop, yBot, emitTop: h.wall !== 'fl', emitBot: h.wall !== 'ce' };
+  }
+  function drawLaser(ctx, view, h, t) {
+    const k = laserK(h, t), S = view[0], { X, yTop, yBot, emitTop, emitBot } = laserEnds(view, h);
+    let env = 0, charge = 0;
+    if (k >= LASER_WARN && k < LASER_ON) { charge = (k - LASER_WARN) / (LASER_ON - LASER_WARN); env = charge > 0.9 ? (charge - 0.9) / 0.1 : 0; }
+    else if (k >= LASER_ON && k < LASER_END) env = 1;
+    else if (k >= LASER_END) env = 1 - (k - LASER_END) / (1 - LASER_END);
+    if (charge <= 0 && env <= 0) return;
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'lighter';
+    const len = yBot - yTop;
+    if (env <= 0) {
+      // заряд: бледный столб, который мигает всё чаще и наливается к моменту выстрела
+      const pulse = 0.55 + 0.45 * Math.sin(t * (7 + 16 * charge)), a = (0.14 + 0.3 * charge) * pulse;
+      const w = (0.5 + 0.35 * charge) * S, g = ctx.createLinearGradient(X - w / 2, 0, X + w / 2, 0);
+      g.addColorStop(0, 'rgba(255,90,170,0)'); g.addColorStop(0.5, `rgba(255,140,200,${a})`); g.addColorStop(1, 'rgba(255,90,170,0)');
+      ctx.fillStyle = g; ctx.fillRect(X - w / 2, yTop, w, len);
+      ctx.fillStyle = `rgba(255,230,245,${a * 1.6})`; ctx.fillRect(X - 0.03 * S, yTop, 0.06 * S, len);
+      if (emitTop) orb(ctx, X, yTop, (0.4 + 0.6 * charge) * S, `rgba(255,255,255,${0.25 + 0.5 * charge})`, `rgba(255,120,190,${0.2 + 0.3 * charge})`);
+      if (emitBot) orb(ctx, X, yBot, (0.4 + 0.6 * charge) * S, `rgba(255,255,255,${0.25 + 0.5 * charge})`, `rgba(255,120,190,${0.2 + 0.3 * charge})`);
+      ctx.restore(); return;
+    }
+    const flick = 0.92 + 0.08 * Math.sin(t * 47 + (h.x || 0));
+    // широкое мягкое сияние, средний слой и белая сердцевина
+    const wo = 1.7 * S * env, go = ctx.createLinearGradient(X - wo / 2, 0, X + wo / 2, 0);
+    go.addColorStop(0, 'rgba(255,40,140,0)'); go.addColorStop(0.5, `rgba(255,60,160,${0.5 * flick})`); go.addColorStop(1, 'rgba(255,40,140,0)');
+    ctx.fillStyle = go; ctx.fillRect(X - wo / 2, yTop, wo, len);
+    const wm = 0.62 * S * env * flick; ctx.fillStyle = 'rgba(255,110,200,0.85)'; ctx.fillRect(X - wm / 2, yTop, wm, len);
+    const wc = 0.24 * S * env; ctx.fillStyle = `rgba(255,255,255,${0.95 * flick})`; ctx.fillRect(X - wc / 2, yTop, wc, len);
+    // энергия бежит вдоль луча от излучателя
+    for (let i = 0; i < 5; i++) {
+      let p = (t * 1.6 + i / 5) % 1; if (!emitTop) p = 1 - p;
+      const y = yTop + len * p, a = 0.55 * Math.sin(p * Math.PI) * env;
+      ctx.fillStyle = `rgba(255,255,255,${a})`; ctx.beginPath(); ctx.ellipse(X, y, wc * 0.95, 0.22 * S, 0, 0, TAU); ctx.fill();
+    }
+    // свечение на концах и искры
+    for (const [y, emit] of [[yTop, emitTop], [yBot, emitBot]]) orb(ctx, X, y, (emit ? 1.15 : 0.85) * S * env, 'rgba(255,255,255,0.9)', 'rgba(255,110,190,0.55)');
+    const n0 = Math.floor(t * 14);
+    for (let i = 0; i < 8; i++) {
+      const r1 = Math.abs(Math.sin((n0 + i) * 12.9898 + i * 78.233)), r2 = Math.sin((n0 * 3 + i) * 4.1414 + i);
+      const atTop = i % 2 === 0, y = (atTop ? yTop : yBot) + r1 * 0.5 * S * (atTop ? 1 : -1), x = X + r2 * 0.55 * S;
+      ctx.fillStyle = 'rgba(255,240,250,0.85)'; ctx.beginPath(); ctx.arc(x, y, (1.5 + r1 * 2) * env, 0, TAU); ctx.fill();
+    }
+    ctx.restore();
+  }
+  /** Огонёк на излучателе: тёмный — выключен, мигает всё чаще — заряжается, яркий — стреляет. */
+  function drawLaserLamp(ctx, view, h, t) {
+    const k = laserK(h, t), S = view[0], { X, yTop, yBot, emitTop, emitBot } = laserEnds(view, h);
+    let c0, c1, r;
+    if (k >= LASER_WARN && k < LASER_ON) { const u = (k - LASER_WARN) / (LASER_ON - LASER_WARN), on = Math.sin(t * (6 + 22 * u)) > -0.2; r = (0.3 + 0.3 * u) * S; c0 = on ? 'rgba(255,230,160,0.95)' : 'rgba(255,200,120,0.3)'; c1 = on ? 'rgba(255,150,90,0.6)' : 'rgba(255,120,80,0.15)'; }
+    else if (k >= LASER_ON && k < LASER_END) { r = 0.55 * S; c0 = 'rgba(255,255,255,1)'; c1 = 'rgba(255,90,180,0.8)'; }
+    else { r = 0.2 * S; c0 = 'rgba(190,160,255,0.55)'; c1 = 'rgba(150,120,255,0.18)'; }
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalCompositeOperation = 'lighter';
+    if (emitTop) orb(ctx, X, yTop - 0.28 * S, r, c0, c1);
+    if (emitBot) orb(ctx, X, yBot + 0.28 * S, r, c0, c1);
+    ctx.restore();
+  }
 
   /** imgs: { saw, mine, crystal, spikeball, blade, spike_pole, crusher, dumbbell, spike, anchor, shine, fl, ce } */
   function draw(ctx, view, h, t, imgs) {
@@ -402,16 +479,16 @@
         break;
       }
       case 'laser': {
-        const st = laserState(h, t);
-        if (st === 'on') { tileV(ctx, view, I.laser_beam, h.x, h.bot, h.top, 0.55); if (!ok(I.laser_beam)) line(ctx, view, h.x, h.bot, h.x, h.top, 0.3, 'rgba(255,90,170,.9)'); }
-        else if (st === 'warn' && Math.floor(t * 14) % 2 === 0) line(ctx, view, h.x, h.bot, h.x, h.top, 0.05, 'rgba(255,120,180,.7)', [0.2, 0.15]);
+        drawLaser(ctx, view, h, t);
         // излучатель на стене, из которой бьёт луч (у старых уровней без wall — на обеих)
         for (const [y, up] of [[h.top, false], [h.bot, true]].filter(([, up]) => !h.wall || (h.wall === 'fl') === up)) {
           const ok1 = sprite(ctx, view, I.laser_emitter, h.x, y + (up ? 0.35 : -0.35), 0.9, 0.9, up ? Math.PI : 0);
           if (!ok1) fallback(ctx, view, [{ kind: 'poly', pts: rect(h.x, y + (up ? 0.25 : -0.25), 0.7, 0.5) }], '#c9b6ff');
         }
+        drawLaserLamp(ctx, view, h, t);
         break;
       }
+      case 'island': break;   // рисуется вместе со стенами (Locations.drawWalls): та же текстура и кромка
       case 'crusher': {
         const w = h.w || 2.2, im = I.crusher;
         if (!im || !im.naturalWidth) { fallback(ctx, view, shapes(h, t), '#efe6ff'); break; }
@@ -446,5 +523,5 @@
     }
   }
 
-  window.Hazards = { GROUND, CEIL, profileAt, profileMax, profileMin, pose, shapes, span, draw, stroke };
+  window.Hazards = { GROUND, CEIL, islandPts, profileAt, profileMax, profileMin, pose, shapes, span, draw, stroke };
 })();

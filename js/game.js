@@ -6,6 +6,15 @@
   P._speed = 10;
   const SPEED_BONUS = 4;   // v12: прибавка к скорости каждого уровня (так же в tools/make_levels.cjs)
   P._slideSpeedMultiplier = 1.25;   // меньше разгон по земле — выгоднее летать (так же в tools/make_levels.cjs)
+  // Полёт (4 декабря, баланс): вверх и вниз примерно одинаково по скорости — между старой и «лёгкой» физикой. Те же числа — в tools/make_levels.cjs (бот).
+  P._accelerationUp = 19;           // было 18
+  P._accelerationDown = 12;         // 4 дек: подбирали, остановились на 12
+  P._maxVerticalSpeed = 9;          // было 10
+  P._holdAccelRampTime = 0.7;       // было 1
+  P._holdAccelMultiplier = 1.4;     // было 2
+  P._fallAccelRampTime = 1.5;       // как было
+  P._fallAccelMultiplier = 1.5;     // было 2
+  const BRAKE_FALL = 1.4;           // при нажатии во время падения тяга ×1,4: кот разворачивается вверх без «вязкости
   // Платформы: кот опирается на верх блоков (как на землю) и может бежать по ним.
   const LAND_OFFSET = P._minYPosition - (-3.49);   // насколько центр кота выше поверхности, когда он стоит (≈0.19)
   const STEP_UP = 1.15;   // блок не выше клетки: кот запрыгивает на него с земли и бежит по верху                            // перелезает ступеньку не выше этого
@@ -108,6 +117,7 @@
       this.hazards = (lv.hz || []).map(h => Object.assign({}, h, { _span: Hazards.span(h) })).sort((a, b) => a._span[0] - b._span[0]);
       this.stars = (lv.st || []).map(([x, y], i) => ({ x, y, i, got: false, k: 1 }));
       this.cps = (lv.cp || []).map(x => ({ x, on: false }));
+      this.islands = this.hazards.filter(h => h.t === 'island');
       this.zones = lv.sp || [];
       this.speed = lv.spd ? lv.spd + SPEED_BONUS : P._speed;   // скорость уровня: spd 6.5…9.5 из levels_traps.js + 4 → 10.5 на 1-1, 13.5 на 5-15
       this.checkpoint = null;
@@ -287,7 +297,7 @@
       if (held) {
         if (this.input.down) mv.holdStart = t;
         const mult = lerp(1, P._holdAccelMultiplier, clamp01((t - mv.holdStart) / Math.max(0.1, P._holdAccelRampTime)));
-        mv.vy += P._accelerationUp * mult * dt;
+        mv.vy += P._accelerationUp * mult * (mv.vy < 0 ? BRAKE_FALL : 1) * dt;
       } else {
         if (this.input.up) mv.fallStart = t;
         const mult = lerp(1, P._fallAccelMultiplier, clamp01((t - mv.fallStart) / Math.max(0.1, P._fallAccelRampTime)));
@@ -396,8 +406,8 @@
       const atBottom = this.mv.y <= this.floorY + 0.01 && this.state !== 'idle';
       const t = this.time;
       if (this.tail) {
-        const a = atBottom ? P._tailGroundAngleZ + Math.cos((this.mv.hopPh || 0) * Math.PI * 2) * 14   // хвост подпрыгивает в такт скачкам
-          : Math.sin(t * P._tailWaveSpeed) * P._tailWaveAmount;
+        const a = atBottom ? -8 + Math.cos((this.mv.hopPh || 0) * Math.PI * 2) * 5   // хвост подпрыгивает в такт скачкам
+          : -8 + Math.sin(t * P._tailWaveSpeed) * 9;   // 4 дек: махи только вверх-назад — вниз хвост отлетал от тела
         this.tail.rot = this.tail.base.rot + a;
       }
       if (atBottom) {
@@ -449,7 +459,6 @@
         this.fx.burst(ww[4] - 0.2, ww[5] - 0.05, { count: 3 + ((Math.random() * 2) | 0), speed: [1, 3], vx0: v0, angle: -Math.PI * 0.72, spread: 1.3,
           life: [1.1, 1.8], size: [0.18, 0.3], colors: ['#fff'], img: Engine.Assets.images['art:fx/feather'], gravity: 1.2, drag: 1.7, spin: 5, fadeIn: 0.05 });
         { const wn = Sound.buffers.wind1 ? 'wind' + (1 + ((Math.random() * 3) | 0)) : null; if (wn) Sound.play(wn, 0.35, 0.9 + Math.random() * 0.25); }
-        this.fx.burst(ww[4] - 0.1, ww[5] - 0.2, { count: 1, speed: [0, 0], vx0: v0 * 0.5, life: [0.28, 0.28], size: [0.25, 0.25], grow: 1.8, colors: ['#fff'], img: FXI('ring'), spin: 0 });
       }
       const third = P._wingFlapDuration / 3, dm = Math.max(0.1, speedMult);
       const r0 = w.base.rot, up = r0 - P._wingFlapAngleUp, down = r0 - P._wingFlapAngleDown;
@@ -783,6 +792,7 @@
       for (const h of this.hazards) {
         if (h._span[0] > x1 + 2) break;
         if (h._span[1] < x0 - 2) continue;
+        if (h.t === 'island') continue;   // остров — камень с кромкой, без красного ореола
         for (const s of Hazards.shapes(h, this.tPlay)) {
           if (s.kind === 'circle') { ctx.moveTo(s.c[0] + s.r, s.c[1]); ctx.arc(s.c[0], s.c[1], s.r, 0, Math.PI * 2); }
           else { s.pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath(); }
@@ -801,7 +811,7 @@
       ctx.setTransform(1, 0, 0, 1, 0, 0);
 
       // стены коридора
-      loc.drawWalls(ctx, view, W, H, camX, this.fl, this.ce, this.time);
+      loc.drawWalls(ctx, view, W, H, camX, this.fl, this.ce, this.time, this.endless ? [] : this.islands);
 
       // чекпоинты: флажок и пунктир поперёк коридора
       const flag = Engine.Assets.images['hz:checkpoint'];

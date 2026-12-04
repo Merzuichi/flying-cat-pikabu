@@ -904,8 +904,14 @@ html, body, button, input { font-family: "TS", "TS2", "Noto Sans", "Noto Sans Ar
 .pause-hint, .reload-prompt { position: fixed; inset: 0; z-index: 9000; display: grid; place-items: center; background: #4b2b4a66; }
 .pause-hint { pointer-events: none; z-index: 8000; }
 .pause-hint.hidden, .reload-prompt.hidden { display: none; }
-.pause-hint i { width: 84px; height: 84px; border-radius: 50%; background: #fff7df; border: 4px solid #93658a; position: relative; }
-.pause-hint i::after { content: ''; position: absolute; left: 32px; top: 22px; border-left: 28px solid #93658a; border-top: 20px solid transparent; border-bottom: 20px solid transparent; }
+.pause-hint i { width: 112px; height: 112px; border-radius: 50%; position: relative; box-sizing: border-box;
+  background: radial-gradient(circle at 35% 28%, #fffbe0 0 18%, #ffe48a 55%, #f3b94f 100%);
+  border: 5px solid var(--ink); box-shadow: inset 0 -9px 0 #e0a23d, inset 0 4px 0 rgba(255,255,255,.7), 0 7px 0 var(--ink-d), 0 0 0 10px rgba(255,248,236,.28), 0 12px 28px rgba(80,30,70,.45);
+  animation: pauseBeat 1.3s ease-in-out infinite; }
+.pause-hint i::before { content: ''; position: absolute; inset: -5px; border-radius: 50%; border: 4px solid #fff8ec; animation: pauseRing 1.3s ease-out infinite; }
+.pause-hint i::after { content: ''; position: absolute; inset: 14px 12px 14px 18px; background: url("data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M36 24v52l42-26z' fill='%23a44f6c' stroke='%23a44f6c' stroke-width='14' stroke-linejoin='round'/%3E%3Cpath d='M36 24v52l42-26z' fill='%23fff7e7' stroke='%23fff7e7' stroke-width='4' stroke-linejoin='round' transform='translate(-2 -3) scale(.96)' opacity='.55'/%3E%3C/svg%3E") center / contain no-repeat; filter: drop-shadow(0 2px 0 rgba(255,255,255,.5)); }
+@keyframes pauseBeat { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.07); } }
+@keyframes pauseRing { 0% { transform: scale(1); opacity: .85; } 100% { transform: scale(1.6); opacity: 0; } }
 .reload-card { width: min(440px, 86vw); padding: 22px; border-radius: 22px; background: #fff7df; border: 3px solid #93658a; color: #67395d; text-align: center; font-size: clamp(14px, 2.6vh, 19px); line-height: 1.35; }
 .reload-card p { margin: 0 0 16px; -webkit-text-stroke: 0; text-shadow: none; }
 .reload-card .btn { width: auto; min-width: 200px; margin: 0 auto; }

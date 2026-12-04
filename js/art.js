@@ -47,11 +47,17 @@
   // фоновая музыка (Suno): menu — меню, остальные — локации; добавить трек = положить файл и дописать сюда
   GAME_DATA.music = { menu: 'assets/snd/music/menu.mp3', forest: 'assets/snd/music/forest.mp3', desert: 'assets/snd/music/desert.mp3', china: 'assets/snd/music/china.mp3', arctic: 'assets/snd/music/arctic.mp3', mars: 'assets/snd/music/mars.mp3' };
 
+  const LEG_FIX = { _legsLeft: [0.45, -0.1], _legsRight: [0.4, -0.1], _tail: [0.12, -0.1] };
   function dirOf(skinId) { return SKIN_DIR[skinId] || 'default'; }
 
   /** Ставит на риг кота спрайты выбранного скина (тело, хвост, лапы, крыло). */
   function applySkinTo(rig, skinId) {
     const dir = dirOf(skinId);
+    // лапы были посажены под старое тело и у яйцевидного кота отлетали — подтягиваем к телу (один раз)
+    for (const role of ['_legsLeft', '_legsRight', '_tail']) {
+      const n = rig.find(x => x.role === role);
+      if (n && !n.legFixed) { n.legFixed = true; n.x += LEG_FIX[role][0]; n.y += LEG_FIX[role][1]; n.base.x = n.x; n.base.y = n.y; }
+    }
     rig.collect([]).forEach(n => {
       if (!n.baseSprite) n.baseSprite = n.sprite;
       if (CAT_PARTS[n.baseSprite]) {

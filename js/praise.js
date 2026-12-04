@@ -225,7 +225,7 @@
 
   // ------------------------------------------ «Сборщик монет!» и «Лучший полёт!» --
   const COIN_STREAK = 15;                       // монет подряд (без гибели) для «Сборщик монет!»
-  const AIR_TIME = 3, AIR_BOOST = 1.15, AIR_BOOST_T = 2, AIR_COOLDOWN = 12;   // полёт без касаний → «Лучший полёт!» и рывок скорости (учтён ботом tools/make_levels.cjs)
+  const AIR_TIME = 3, AIR_BOOST = 1, AIR_BOOST_T = 2, AIR_COOLDOWN = 12;   // полёт без касаний → «Лучший полёт!» и рывок скорости (учтён ботом tools/make_levels.cjs)
   const RUN_TIME = 4, RUN_COOLDOWN = 12;        // бег по земле без остановки → «Лучший бегунок!»
   const say = (ru, en, colors) => show(window.I18N && I18N.lang === 'ru' ? ru : en, colors);
 
@@ -278,10 +278,6 @@
     const cx = this.pmX + GAME_DATA.params._startLocalX, m = this.zoneMult ? this.zoneMult(cx) : 1;
     const target = Math.max(0, Math.min(1, (m - 1) / 0.8));
     this._windK = (this._windK || 0) + (target - (this._windK || 0)) * 0.12;   // плавно нарастает и гаснет
-    if (target > 0.05 && !this._windOn && this.fx && this.model && this.model.world) {
-      const w = this.model.world;
-      this.fx.burst(w[4] - 0.5, w[5], { count: 10, speed: [2.5, 5], angle: Math.PI, spread: 1, life: [0.3, 0.6], size: [0.2, 0.34], grow: 0.9, colors: ['#fff'], drag: 3, spin: 2 });
-    }
     this._windOn = target > 0.05;
     const k = this._windK;
     // частицы ветра: рождаются за правым краем и летят только влево (навстречу полёту), без перескоков
