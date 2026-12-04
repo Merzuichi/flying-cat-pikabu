@@ -34,7 +34,7 @@
   const ORTHO = (VIEW_TOP - VIEW_BOTTOM) / 2;
   const MIN_VIEW_W = 16.8;     // сколько мира минимум видно по ширине (кот + обзор вперёд)
   const HOP_RATE = 3.2, HOP_H = 0.24;   // подскоки кота при беге по земле: скачков в секунду и высота
-  const LEG_SWING = 32;                 // размах лап при беге вприпрыжку (градусы, как P._legsRunAngle)
+  const LEG_SWING = 12;                 // размах лап при беге вприпрыжку (градусы, как P._legsRunAngle)
 
   class Game {
     constructor(canvas) {
